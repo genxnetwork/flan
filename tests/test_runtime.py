@@ -13,6 +13,13 @@ from hydra.utils import instantiate
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_cli_import_does_not_load_training_dependencies(self):
+        result = subprocess.run(
+            [sys.executable, "-c", "import sys; import flan.cli; assert 'torch' not in sys.modules; assert 'mlflow' not in sys.modules"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_missing_prediction_input_does_not_create_cache(self):
         with tempfile.TemporaryDirectory() as root:
             cache = Path(root) / "cache"
@@ -70,7 +77,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.validation_epoch_history), 1)
 
     def test_all_default_configurations_instantiate(self):
-        configs = str(importlib.resources.files("scripts") / "configs")
+        configs = str(importlib.resources.files("flan") / "configs")
         for name in ("config", "server", "node"):
             with self.subTest(config=name):
                 with hydra.initialize_config_dir(version_base="1.3", config_dir=configs):
@@ -78,7 +85,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertIsNotNone(args)
 
     def test_fold_override_is_shared_by_splitter_and_cache(self):
-        configs = str(importlib.resources.files("scripts") / "configs")
+        configs = str(importlib.resources.files("flan") / "configs")
         with hydra.initialize_config_dir(version_base="1.3", config_dir=configs):
             args = instantiate(hydra.compose(config_name="config", overrides=["cache.num_folds=1"]))
         self.assertEqual(args.cache.num_folds, args.split.num_folds)
