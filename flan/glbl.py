@@ -197,8 +197,7 @@ class GlobalAncestry:
                         destination.chmod(0o600)
             elif destination.exists():
                 destination.unlink()
-        
-        
+
         self.pred_variant_qc = QC({'--extract': str(self.cache.pfile_path(fold_index=0, part='train')) + '.snplist'})
         self.pred_variant_qc.transform(self.cache.pfile_path(part='pred'), self.cache.pfile_path(part='pred'))
         
