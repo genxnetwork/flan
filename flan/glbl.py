@@ -14,10 +14,10 @@ import plotly.express as px
 import plotly.graph_objects as go
 import shutil
 import torch
-import tempfile
+from threading import Lock, get_ident
 from pathlib import Path
 
-from .utils.cache import FileCache, CacheArgs
+from .utils.cache import FileCache, CacheArgs, PredictionWorkspace
 from .pca import PCA, PCAArgs
 from .preprocess import QC, TGDownloader, FoldSplitter, SplitArgs, SourceArgs
 from .preprocess.qc import QCArgs
@@ -58,11 +58,14 @@ class GlobalArgs:
 class GlobalAncestry:
     def __init__(self, args: GlobalArgs) -> None:
         if args.cache.path is None or args.cache.path == '':
-            args.cache.path = Path.home() / '.cache' / 'flan'
+            args.cache.path = Path.home() / '.cache' / 'deep_ancestry'
         
         self.args = args
         self.cache = FileCache(args.cache)
         self._prediction_workspace = None
+        self._prediction_guard = Lock()
+        self._prediction_owner = None
+        self._prediction_cache_lock = None
         self.tg_downloader = TGDownloader(args.source)
         self.variant_qc = QC(args.qc.variant)
         self.sample_qc = QC(args.qc.sample)
@@ -71,25 +74,30 @@ class GlobalAncestry:
         self.data_loader = LocalDataLoader()
         
     def prepare(self) -> None:
+        if self._prediction_owner is not None:
+            raise RuntimeError('Close the active prediction before preparing this workflow')
+        with self.cache.operation(exclusive=True):
+            self.cache.invalidate_prepared()
+            print(f'Preparing data for global ancestry inference')
+            self.tg_downloader.fit_transform(self.cache)
 
-        print(f'Preparing data for global ancestry inference')
-        self.tg_downloader.fit_transform(self.cache)
-        
-        print(f'Running variant QC with {self.variant_qc.qc_config} config')
-        self.variant_qc.fit_transform(self.cache)
-        
-        print(f'Running sample QC with {self.sample_qc.qc_config} config')
-        self.sample_qc.fit_transform(self.cache)
-        
-        print(f'Splitting into train, val and test datasets')
-        self.sample_splitter.fit_transform(self.cache)
-        
-        print(f'Running PCA with {self.pca.args.n_components} components')
-        self.pca.fit(self.cache)
+            print(f'Running variant QC with {self.variant_qc.qc_config} config')
+            self.variant_qc.fit_transform(self.cache)
 
-        self.pca.transform(self.cache)
-        print(f'Global ancestry inference data preparation finished')
-        
+            print(f'Running sample QC with {self.sample_qc.qc_config} config')
+            self.sample_qc.fit_transform(self.cache)
+
+            print(f'Splitting into train, val and test datasets')
+            self.sample_splitter.fit_transform(self.cache)
+
+            print(f'Running PCA with {self.pca.args.n_components} components')
+            self.pca.fit(self.cache)
+
+            self.pca.transform(self.cache)
+            print(f'Global ancestry inference data preparation finished')
+
+            self.cache.mark_prepared(self.args.pca.n_components)
+
     def _plot_target_distribution(self, y: Y, fold: int):
         values, counts = numpy.unique(y.train, return_counts=True)
         _, val_counts = numpy.unique(y.val, return_counts=True)
@@ -158,66 +166,96 @@ class GlobalAncestry:
         self.run = mlflow.start_run(tags=universal_tags | study_tags)
     
     def fit(self) -> None:
-        for fold in trange(self.cache.num_folds):
-            
-            self._start_mlflow_run(fold)
-            x, y = self._load_data(fold)
-            num_classes = len(numpy.unique(y.train))
-            data_module = DataModule(x, y, self.args.train.batch_size)
-            
-            model = self._create_model(num_classes, x.train.shape[1])
-            model_checkpoint = ModelCheckpoint(self.cache.checkpoint_path(fold), filename='{epoch}-{val_loss:.2f}', save_top_k=1, monitor='val_loss')
-            trainer = Trainer(max_epochs=self.args.scheduler.epochs_in_round, accelerator=self.args.train.accelerator, log_every_n_steps=20, callbacks=[model_checkpoint])
-            trainer.fit(model, datamodule=data_module)
-            
-            shutil.copy(model_checkpoint.best_model_path, self.cache.best_model_path(fold))
-            self._eval(trainer, model)  
-            mlflow.end_run()
-    
-    def prepare_for_prediction(self) -> None:
-                
-        print(f'Preparing data for global ancestry inference')
-        
-        prefix = str(self.args.predict.pfile)
-        for ext in ['.pgen', '.psam']:
-            if not Path(prefix + ext).is_file():
-                raise FileNotFoundError(f'Missing prediction input: {prefix + ext}')
-        if not any(Path(prefix + ext).is_file() for ext in ['.pvar', '.pvar.zst']):
-            raise FileNotFoundError(f'Missing prediction variants: {prefix}.pvar or {prefix}.pvar.zst')
-        self.close()
-        self._prediction_workspace = tempfile.TemporaryDirectory(prefix='prediction-', dir=self.cache.root)
-        self.cache.prediction_root = Path(self._prediction_workspace.name)
-        for ext in ['.pgen', '.pvar', '.psam', '.pvar.zst']:
-            source = Path(prefix + ext)
-            destination = Path(str(self.cache.pfile_path(part='pred')) + ext)
-            if source.is_file():
-                if source.resolve() != destination.resolve():
-                    shutil.copyfile(source, destination)
-                    if os.name == 'posix':
-                        destination.chmod(0o600)
-            elif destination.exists():
-                destination.unlink()
+        if self._prediction_owner is not None:
+            raise RuntimeError('Close the active prediction before fitting this workflow')
+        with self.cache.operation(exclusive=True):
+            self.cache.require_prepared(self.args.pca.n_components)
+            self.cache.invalidate_fitted()
+            for fold in trange(self.cache.num_folds):
 
-        self.pred_variant_qc = QC({'--extract': str(self.cache.pfile_path(fold_index=0, part='train')) + '.snplist'})
-        self.pred_variant_qc.transform(self.cache.pfile_path(part='pred'), self.cache.pfile_path(part='pred'))
-        
-        # print(f'Running sample QC with {self.sample_qc.qc_config} config')
-        # self.sample_qc.fit_transform(self.cache)
-        
-        self.pca.predict(self.cache)
-        print(f'Global ancestry inference data preparation finished')
+                self._start_mlflow_run(fold)
+                try:
+                    x, y = self._load_data(fold)
+                    num_classes = len(numpy.unique(y.train))
+                    data_module = DataModule(x, y, self.args.train.batch_size)
+
+                    model = self._create_model(num_classes, x.train.shape[1])
+                    model_checkpoint = ModelCheckpoint(self.cache.checkpoint_path(fold), filename='{epoch}-{val_loss:.2f}', save_top_k=1, monitor='val_loss')
+                    trainer = Trainer(max_epochs=self.args.scheduler.epochs_in_round, accelerator=self.args.train.accelerator, log_every_n_steps=20, callbacks=[model_checkpoint])
+                    trainer.fit(model, datamodule=data_module)
+
+                    shutil.copy(model_checkpoint.best_model_path, self.cache.best_model_path(fold))
+                    self._eval(trainer, model)
+                finally:
+                    mlflow.end_run()
+            self.cache.mark_fitted(self.args.pca.n_components)
+
+    def prepare_for_prediction(self) -> None:
+        if not self._prediction_guard.acquire(blocking=False):
+            raise RuntimeError('A prediction is already active on this workflow; use a separate instance or close it first')
+        self._prediction_owner = get_ident()
+        try:
+            self._prediction_cache_lock = self.cache.operation(exclusive=False)
+            self._prediction_cache_lock.__enter__()
+            self.cache.require_fitted(self.args.pca.n_components)
+
+            print(f'Preparing data for global ancestry inference')
+
+            prefix = str(self.args.predict.pfile)
+            for ext in ['.pgen', '.psam']:
+                if not Path(prefix + ext).is_file():
+                    raise FileNotFoundError(f'Missing prediction input: {prefix + ext}')
+            if not any(Path(prefix + ext).is_file() for ext in ['.pvar', '.pvar.zst']):
+                raise FileNotFoundError(f'Missing prediction variants: {prefix}.pvar or {prefix}.pvar.zst')
+            self._prediction_workspace = PredictionWorkspace(self.cache.root)
+            self.cache.prediction_root = self._prediction_workspace.path
+            for ext in ['.pgen', '.pvar', '.psam', '.pvar.zst']:
+                source = Path(prefix + ext)
+                destination = Path(str(self.cache.pfile_path(part='pred')) + ext)
+                if source.is_file():
+                    if source.resolve() != destination.resolve():
+                        shutil.copyfile(source, destination)
+                        if os.name == 'posix':
+                            destination.chmod(0o600)
+                elif destination.exists():
+                    destination.unlink()
+
+            self.pred_variant_qc = QC({'--extract': str(self.cache.pfile_path(fold_index=0, part='train')) + '.snplist'})
+            self.pred_variant_qc.transform(self.cache.pfile_path(part='pred'), self.cache.pfile_path(part='pred'))
+
+            # print(f'Running sample QC with {self.sample_qc.qc_config} config')
+            # self.sample_qc.fit_transform(self.cache)
+
+            self.pca.predict(self.cache)
+            print(f'Global ancestry inference data preparation finished')
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
-        if self._prediction_workspace is not None:
-            self._prediction_workspace.cleanup()
+        if self._prediction_owner is None:
+            return
+        if self._prediction_owner != get_ident():
+            raise RuntimeError('Only the thread owning this prediction may close its workflow')
+        try:
+            if self._prediction_workspace is not None:
+                self._prediction_workspace.close()
+        finally:
             self._prediction_workspace = None
             self.cache.prediction_root = None
-    
+            if self._prediction_cache_lock is not None:
+                self._prediction_cache_lock.__exit__(None, None, None)
+                self._prediction_cache_lock = None
+            self._prediction_owner = None
+            self._prediction_guard.release()
+
     def predict(self) -> None:
         '''
         Perform global ancestry inference using PCA projection and two-layer MLP.
         Model and PCA training data will be loaded from cache directory
         '''
+        if self._prediction_owner != get_ident() or self._prediction_workspace is None:
+            raise RuntimeError('Call prepare_for_prediction() on this thread before predict(), then close()')
         model = MLPClassifier.load_from_checkpoint(
             self.cache.best_model_path(fold_index=0),
             optim_params=None, scheduler_params=None, loss=cross_entropy

@@ -111,10 +111,14 @@ class RuntimeTests(unittest.TestCase):
         from flan.preprocess.downloader import SourceArgs, TGDownloader
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / 'reference.vcf'
-            with patch('flan.preprocess.downloader.Path.open', return_value=io.BytesIO(b'local data')) as opened:
+            original_open = Path.open
+            def open_source(path, *args, **kwargs):
+                if str(path) == r'C:\data\reference.vcf':
+                    return io.BytesIO(b'local data')
+                return original_open(path, *args, **kwargs)
+            with patch('flan.preprocess.downloader.Path.open', new=open_source):
                 with patch('flan.preprocess.downloader.urlopen') as fetch:
                     TGDownloader(SourceArgs())._download_file(r'C:\data\reference.vcf', target)
-            opened.assert_called_once_with('rb')
             fetch.assert_not_called()
             self.assertEqual(target.read_bytes(), b'local data')
 
@@ -141,6 +145,173 @@ class RuntimeTests(unittest.TestCase):
                 FedPCAServer(ServerArgs('localhost', 7501, 'pstack', 1)).fit_transform(cache)
             self.assertEqual(start.call_count, 2)
             self.assertTrue(all(call.kwargs['server_address'] == '127.0.0.1:7501' for call in start.call_args_list))
+
+    def test_package_root_exposes_federated_pca_server(self):
+        from flan import FedPCAServer
+        from flan.pca.federated_plink import FedPCAServer as implementation
+        self.assertIs(FedPCAServer, implementation)
+
+    def test_successful_plink_stderr_is_visible(self):
+        from contextlib import redirect_stdout
+        from flan.utils.plink import run_plink
+        result = subprocess.CompletedProcess(['plink2'], 0, b'result', b'important warning')
+        output = io.StringIO()
+        with patch('flan.utils.plink.subprocess.run', return_value=result), redirect_stdout(output):
+            run_plink(['--version'])
+        self.assertIn('important warning', output.getvalue())
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permissions')
+    def test_standalone_plink_creates_private_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            probe = Path(root) / 'probe'
+            probe.write_text(f'#!{sys.executable}\nfrom pathlib import Path\nPath("output.pgen").write_text("private")\n')
+            probe.chmod(0o755)
+            env = os.environ.copy()
+            env['FLAN_PLINK2'] = str(probe)
+            result = subprocess.run([str(Path(sys.executable).with_name('plink2'))],
+                cwd=root, env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((Path(root) / 'output.pgen').stat().st_mode & 0o777, 0o600)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX symbolic links')
+    def test_cache_root_symlink_is_rejected_before_target_permissions_change(self):
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            target, link = Path(root) / 'shared', Path(root) / 'cache'
+            target.mkdir(mode=0o755)
+            target.chmod(0o755)
+            link.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'symbolic link'):
+                FileCache(CacheArgs(path=link, num_folds=1))
+            self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(list(target.iterdir()), [])
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX shared/exclusive locks')
+    def test_cache_serializes_writers_and_allows_shared_readers(self):
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            first = FileCache(CacheArgs(path=root, num_folds=1))
+            second = FileCache(CacheArgs(path=root, num_folds=1))
+            third = FileCache(CacheArgs(path=root, num_folds=1))
+            with first.operation():
+                with self.assertRaises(BlockingIOError), second.operation(blocking=False):
+                    self.fail('second writer entered')
+            with first.operation(exclusive=False), second.operation(exclusive=False, blocking=False):
+                with self.assertRaises(BlockingIOError), third.operation(blocking=False):
+                    self.fail('writer entered during predictions')
+            with second.operation(blocking=False):
+                pass
+
+    def test_prediction_workspace_lease_preserves_active_and_reclaims_crashed_runs(self):
+        from flan.utils.cache import CacheArgs, FileCache, PredictionWorkspace
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            workspace = PredictionWorkspace(cache.root)
+            try:
+                FileCache(CacheArgs(path=root, num_folds=1))
+                self.assertTrue(workspace.path.exists())
+            finally:
+                workspace.close()
+            code = 'from flan.utils.cache import FileCache,CacheArgs,PredictionWorkspace; import sys,os; c=FileCache(CacheArgs(path=sys.argv[1],num_folds=1)); w=PredictionWorkspace(c.root); print(str(w.path),flush=True); os._exit(0)'
+            result = subprocess.run([sys.executable, '-c', code, root], capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            abandoned = Path(result.stdout.strip())
+            self.assertTrue(abandoned.exists())
+            FileCache(CacheArgs(path=root, num_folds=1))
+            self.assertFalse(abandoned.exists())
+            self.assertEqual(list(Path(root).glob('.prediction-*.lock')), [])
+
+    def test_lengthless_download_requires_digest_and_cached_corruption_is_detected(self):
+        import hashlib
+        from flan.preprocess.downloader import SourceArgs, TGDownloader
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / 'data'
+            downloader = TGDownloader(SourceArgs())
+            response = io.BytesIO(b'complete')
+            response.headers = {}
+            with patch('flan.preprocess.downloader.urlopen', return_value=response):
+                with self.assertRaisesRegex(ValueError, 'requires an expected SHA-256'):
+                    downloader._download_file('https://example.invalid/data', target)
+            self.assertFalse(target.exists())
+            digest = hashlib.sha256(b'complete').hexdigest()
+            response = io.BytesIO(b'complete')
+            response.headers = {}
+            with patch('flan.preprocess.downloader.urlopen', return_value=response):
+                downloader._download_file('https://example.invalid/data', target, expected_sha256=digest)
+            target.write_bytes(b'corrupt')
+            response = io.BytesIO(b'complete')
+            response.headers = {}
+            with patch('flan.preprocess.downloader.urlopen', return_value=response) as fetch:
+                downloader._download_file('https://example.invalid/data', target, expected_sha256=digest)
+            fetch.assert_called_once()
+            self.assertEqual(target.read_bytes(), b'complete')
+
+    def test_panel_rewrite_is_atomic_on_failure(self):
+        from flan.utils.cache import CacheArgs, FileCache
+        from flan.preprocess.downloader import SourceArgs, TGDownloader
+        import pandas
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            (cache.root / 'source.panel.tsv').write_text('sample\tpop\na\tGBR\n')
+            cache.phenotype_path().write_text('previous complete panel')
+            def interrupted(frame, path, **kwargs):
+                Path(path).write_text('partial')
+                raise OSError('disk full')
+            with patch.object(pandas.DataFrame, 'to_csv', new=interrupted):
+                with self.assertRaisesRegex(OSError, 'disk full'):
+                    TGDownloader(SourceArgs())._create_keep_samples_file(cache)
+            self.assertEqual(cache.phenotype_path().read_text(), 'previous complete panel')
+            self.assertEqual(list(cache.phenotype_path().parent.glob('*.part')), [])
+
+    @staticmethod
+    def workflow(root):
+        from flan import GlobalAncestry
+        configs = str(importlib.resources.files('flan') / 'configs')
+        with hydra.initialize_config_dir(version_base='1.3', config_dir=configs):
+            args = instantiate(hydra.compose(config_name='config', overrides=[
+                f'cache.path={json.dumps(str(root))}', 'cache.num_folds=1', 'pca.n_components=2']))
+        return GlobalAncestry(args)
+
+    def test_interrupted_prepare_invalidates_completion_before_fit(self):
+        with tempfile.TemporaryDirectory() as root:
+            workflow = self.workflow(root)
+            workflow.cache.mark_prepared(2)
+            workflow.cache.mark_fitted(2)
+            with patch.object(workflow.tg_downloader, 'fit_transform', side_effect=OSError('interrupted')):
+                with self.assertRaisesRegex(OSError, 'interrupted'):
+                    workflow.prepare()
+            with self.assertRaisesRegex(ValueError, 'not prepared'):
+                workflow.fit()
+            with self.assertRaisesRegex(ValueError, 'not prepared'):
+                workflow.prepare_for_prediction()
+            self.assertIsNone(workflow._prediction_owner)
+
+    def test_workflow_rejects_overlapping_prediction_lifecycles(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as root:
+            workflow = self.workflow(root)
+            workflow.cache.mark_prepared(2)
+            workflow.cache.mark_fitted(2)
+            prefix = Path(root) / 'input'
+            for extension in ('.pgen', '.pvar', '.psam'):
+                Path(str(prefix) + extension).write_text('test data')
+            workflow.args.predict.pfile = str(prefix)
+            with patch('flan.glbl.QC'), patch.object(workflow.pca, 'predict'):
+                workflow.prepare_for_prediction()
+                path = workflow.cache.prediction_root
+                try:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        future = pool.submit(workflow.prepare_for_prediction)
+                        with self.assertRaisesRegex(RuntimeError, 'already active'):
+                            future.result()
+                        future = pool.submit(workflow.close)
+                        with self.assertRaisesRegex(RuntimeError, 'owning this prediction'):
+                            future.result()
+                    self.assertEqual(workflow.cache.prediction_root, path)
+                    self.assertTrue(path.exists())
+                finally:
+                    workflow.close()
+                self.assertFalse(path.exists())
 
     @unittest.skipIf(os.name == "nt", "the executable probe uses a POSIX shebang")
     def test_plink_preserves_literal_arguments_and_exit_status(self):
@@ -221,11 +392,12 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(list(scores.columns), ["PC1_AVG", "PC2_AVG"])
             numpy.testing.assert_allclose(scores.to_numpy(), [[0.1, 0.2]])
 
-    def test_validation_keeps_partial_batches(self):
+    def test_training_validation_and_test_keep_partial_batches(self):
         from flan.nn.lightning import DataModule, X, Y
         x = numpy.zeros((3, 2), dtype=numpy.float32)
         y = numpy.zeros(3, dtype=numpy.int64)
         data = DataModule(X(x, x, x), Y(y, y, y), batch_size=4)
+        self.assertEqual(sum(len(batch[0]) for batch in data.train_dataloader()), 3)
         self.assertEqual(sum(len(batch[0]) for batch in data.val_dataloader()), 3)
         self.assertEqual(sum(len(batch[0]) for batch in data.test_dataloader()), 3)
 

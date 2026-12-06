@@ -27,6 +27,7 @@ _EXPORTS = {
     "FedVariantQCServer": ".preprocess.fed_qc",
     "FedVariantQCArgs": ".preprocess.fed_qc",
     "FedPCANode": ".pca.federated_plink",
+    "FedPCAServer": ".pca.federated_plink",
     "FedPCAClientArgs": ".pca.federated_plink",
     "NodeArgs": ".fl_engine.utils",
     "ClientArgs": ".fl_engine.utils",
