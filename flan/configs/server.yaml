@@ -1,6 +1,7 @@
 _target_: flan.ServerAncestryArgs
 defaults:
-  - cache: file
+  - cache: server
+  - federation: default
   - fed_qc: server
   - fed_pca: server
   - _self_

@@ -43,7 +43,7 @@ def main():
     samples = [f"synthetic_{index:03}" for index in range(128)]
     write_vcf(root / "reference.vcf.gz", samples, 17)
     write_vcf(root / "prediction.vcf.gz", [f"prediction_{i}" for i in range(6)], 23)
-    write_vcf(root / "single.vcf.gz", ["single_prediction"], 29)
+    write_vcf(root / "single.vcf.gz", ["0001"], 29)
     with (root / "panel.tsv").open("w") as output:
         output.write("sample\tpop\tin phase 3\n")
         for index, sample in enumerate(samples):
@@ -90,7 +90,7 @@ def main():
             rows = list(csv.DictReader(report, delimiter="\t"))
         assert len(rows) == expected_rows, (name, len(rows))
         assert all(row["Ancestry"] in {"GBR", "YRI"} for row in rows), rows
-        expected_ids = [f"prediction_{i}" for i in range(6)] if name == "prediction" else ["single_prediction"]
+        expected_ids = [f"prediction_{i}" for i in range(6)] if name == "prediction" else ["0001"]
         assert [row.get("#IID", row.get("IID")) for row in rows] == expected_ids, rows
         return {"rows": len(rows), "sample_ids_match": True, "labels_in_training_classes": True}
 

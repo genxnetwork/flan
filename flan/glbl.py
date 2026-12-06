@@ -56,12 +56,13 @@ class GlobalArgs:
 
 
 class GlobalAncestry:
-    def __init__(self, args: GlobalArgs) -> None:
+    def __init__(self, args: GlobalArgs, cache_role: str = 'global') -> None:
         if args.cache.path is None or args.cache.path == '':
             args.cache.path = Path.home() / '.cache' / 'deep_ancestry'
         
         self.args = args
         self.cache = FileCache(args.cache)
+        self.cache.claim_role(cache_role)
         self._prediction_workspace = None
         self._prediction_guard = Lock()
         self._prediction_owner = None
@@ -198,6 +199,7 @@ class GlobalAncestry:
             self._prediction_cache_lock = self.cache.operation(exclusive=False)
             self._prediction_cache_lock.__enter__()
             self.cache.require_fitted(self.args.pca.n_components)
+            self._check_prediction_model()
 
             print(f'Preparing data for global ancestry inference')
 
@@ -249,6 +251,9 @@ class GlobalAncestry:
             self._prediction_owner = None
             self._prediction_guard.release()
 
+    def _check_prediction_model(self):
+        """Subclass hook called while the prediction's shared cache lock is held."""
+
     def predict(self) -> None:
         '''
         Perform global ancestry inference using PCA projection and two-layer MLP.
@@ -270,7 +275,8 @@ class GlobalAncestry:
         pred_classes = torch.argmax(torch.cat(preds, axis=0), axis=1)
         pred_names = target_names[pred_classes.detach().cpu().numpy()]
         
-        psam = pandas.read_table(str(self.cache.pfile_path(part='pred')) + '.psam')
+        psam = pandas.read_table(str(self.cache.pfile_path(part='pred')) + '.psam',
+                                 dtype={'#IID': str, 'IID': str, '#FID': str, 'FID': str})
         psam.loc[:, 'Ancestry'] = pred_names
         os.makedirs(self.args.predict.report_dir, exist_ok=True)
         psam.to_csv(Path(self.args.predict.report_dir) / 'predictions.tsv', sep='\t', index=False)

@@ -32,6 +32,7 @@ _EXPORTS = {
     "NodeArgs": ".fl_engine.utils",
     "ClientArgs": ".fl_engine.utils",
     "ServerArgs": ".fl_engine.utils",
+    "FederationArgs": ".fl_engine.ancestry",
     "CacheArgs": ".utils.cache",
     "FileCache": ".utils.cache",
     "ModelArgs": ".nn.models",
@@ -39,6 +40,11 @@ _EXPORTS = {
     "SchedulerArgs": ".nn.models",
     "MLPClassifier": ".nn.models",
     "BaseNet": ".nn.models",
+    "X": ".nn.lightning",
+    "Y": ".nn.lightning",
+    "DataModule": ".nn.lightning",
+    "PredDataModule": ".nn.lightning",
+    "LocalDataLoader": ".nn.loader",
 }
 __all__ = list(_EXPORTS)
 

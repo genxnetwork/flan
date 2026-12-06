@@ -1,12 +1,15 @@
 _target_: flan.NodeAncestryArgs
 defaults:
   - cache: node1
+  - federation: default
   - qc: tg
   - source: node1_50
   - prune: default
   - fed_qc: tg
   - fed_pca: pstack
   - node: localhost
+  - train: global
+  - predict: file
   - _self_
 
 name: node1

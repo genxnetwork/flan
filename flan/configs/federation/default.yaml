@@ -1,0 +1,13 @@
+_target_: flan.fl_engine.ancestry.FederationArgs
+host: localhost
+qc_port: 7501
+pca_port: 7502
+pca_method: pstack
+port: 7504
+rounds: 10
+local_epochs: 1
+min_clients: 2
+n_components: 10
+timeout: 120.0
+seed: 34
+classes: [ACB, ASW, BEB, CDX, CEU, CHB, CHS, CLM, ESN, FIN, GBR, GIH, GWD, IBS, ITU, JPT, KHV, LWK, MSL, MXL, PEL, PJL, PUR, STU, TSI, YRI]

@@ -1,6 +1,9 @@
-from dataclasses import dataclass
+"""Federated preparation and FedAvg ancestry model aggregation."""
+from dataclasses import dataclass, field
+
 from .utils.cache import FileCache, CacheArgs
 from .fl_engine.utils import ServerArgs
+from .fl_engine.ancestry import FederationArgs, fit_server
 from .preprocess.fed_qc import FedVariantQCServer
 from .pca.federated_plink import FedPCAServer
 
@@ -11,30 +14,32 @@ class ServerAncestryArgs:
     cache: CacheArgs
     fed_qc: ServerArgs
     fed_pca: ServerArgs
+    federation: FederationArgs = field(default_factory=FederationArgs)
 
 
 class AncestryServer:
-    def __init__(self, args: ServerAncestryArgs) -> None:
+    def __init__(self, args: ServerAncestryArgs):
         self.args = args
         self.cache = FileCache(args.cache)
+        self.cache.claim_role('server')
+        if (args.fed_pca.strategy_args or {}).get('n_components', 10) != args.federation.n_components:
+            raise ValueError('Server PCA and federation.n_components must match')
         self.variant_qc_server = FedVariantQCServer(args.fed_qc)
         self.fed_pca_server = FedPCAServer(args.fed_pca)
-        
-        if args.start_stage is None or args.start_stage == '':
-            args.start_stage = 'variant_qc'
-            
-        self.stages = [
-            ('variant_qc', self.variant_qc_server),
-            ('pca', self.fed_pca_server)
-        ]
-        if args.start_stage not in [stage for stage, _ in self.stages]:
-            raise ValueError(f'invalid start stage: {args.start_stage}')
-        
-        stage_start_idx = [i for i, (stage, _) in enumerate(self.stages) if stage == args.start_stage][0]
-        self.stages = self.stages[stage_start_idx:]
-    
-    def prepare(self) -> None:
-        for stage, server in self.stages:
-            print(f'starting {stage} stage on the server side')
-            server.fit_transform(self.cache)
-            
+        self.stages = [('variant_qc', self.variant_qc_server), ('pca', self.fed_pca_server)]
+        start = args.start_stage or 'variant_qc'
+        names = [name for name, _ in self.stages]
+        if start not in names:
+            raise ValueError(f'invalid start stage: {start}')
+        self.stages = self.stages[names.index(start):]
+
+    def prepare(self):
+        with self.cache.operation(exclusive=True):
+            self.cache.invalidate_prepared()
+            for name, stage in self.stages:
+                print(f'Running server preparation stage {name}', flush=True)
+                stage.fit_transform(self.cache)
+            self.cache.mark_prepared(self.args.federation.n_components)
+
+    def fit(self):
+        fit_server(self.args.federation, self.cache)
