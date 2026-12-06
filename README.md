@@ -22,6 +22,8 @@ poetry add git+https://github.com/genxnetwork/flan.git
 
 The workflow below uses a source checkout on Linux x86-64, where the bundled PLINK 2 executable can run. On another platform, set `FLAN_PLINK2` to a compatible PLINK 2 executable. Reference data, prepared datasets and trained models are not included in this repository.
 
+`FLAN_PLINK2` is trusted local configuration that selects a program to execute; it must not come from remote input or dataset metadata. PLINK arguments are passed literally, without shell expansion.
+
 1. Verify the prerequisites:
 
    ```bash

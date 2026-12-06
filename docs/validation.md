@@ -2,7 +2,7 @@
 
 Validated on 2026-12-07 (Asia/Yerevan).
 
-Runtime revision: [`a0e73187ab2a5145de60ab28660c95087e25f9df`](https://github.com/genxnetwork/flan/commit/a0e73187ab2a5145de60ab28660c95087e25f9df).
+Runtime revision: [`75535818c52d4d5d31ecc28e56f158b77eee122e`](https://github.com/genxnetwork/flan/commit/75535818c52d4d5d31ecc28e56f158b77eee122e).
 The subsequent README and report changes do not change executable code.
 
 **Result: PASS** for the installed global ancestry workflow on synthetic data.
@@ -34,11 +34,14 @@ The Linux runtime used the versions exported from `poetry.lock`, with the offici
 | `flan --help` and `plink2 --version` in a separate environment without training dependencies | PASS |
 | `pip check` in the Linux runtime | PASS |
 | Instantiate the global, server and client default configurations | PASS |
-| Regression tests | 11 passed |
+| Regression tests | 13 passed |
+| PLINK process launch | PASS; arguments and executable path are literal, shell metacharacters are not evaluated, child exit status is preserved |
 | Complete synthetic `prepare → fit → predict` workflow | PASS; all 8 subprocesses exited with status 0 |
 | README citation and BibTeX metadata | Matched the publisher's article and BibTeX export |
 
-The regression suite covers CLI import without training dependencies, argument errors, missing prediction input without creating a cache, default configuration loading, shared fold-count overrides, consistent label encoding, PC column selection with family IDs, single-sample/constant-component scaling, complete validation/test batches, and separate training/validation metric accumulation.
+The regression suite covers CLI import without training dependencies, argument errors, missing prediction input without creating a cache, default configuration loading, shared fold-count overrides, consistent label encoding, PC column selection with family IDs, single-sample/constant-component scaling, complete validation/test batches, separate training/validation metric accumulation, and literal process invocation.
+
+PLINK is launched with a list of arguments and explicit `shell=False`. `FLAN_PLINK2` is the caller's trusted local executable selection, not a value derived from reference files, prediction inputs or remote metadata. Process-launch tests exercise executable paths with spaces, argument whitespace/quotes, semicolons, command substitutions, backticks, pipes and nonzero exit status. The two generic dynamic-subprocess audit rules are annotated only at this audited call; there is no file-wide or repository-wide scanner exclusion.
 
 ## Synthetic workflow
 
