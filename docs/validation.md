@@ -2,7 +2,7 @@
 
 Validated on 2026-12-07 (Asia/Yerevan).
 
-Runtime revision: [`75535818c52d4d5d31ecc28e56f158b77eee122e`](https://github.com/genxnetwork/flan/commit/75535818c52d4d5d31ecc28e56f158b77eee122e).
+Runtime revision: [`300d3a2e022cd60b246c7b3c41256b6e90257498`](https://github.com/genxnetwork/flan/commit/300d3a2e022cd60b246c7b3c41256b6e90257498).
 The subsequent README and report changes do not change executable code.
 
 **Result: PASS** for the installed global ancestry workflow on synthetic data.
@@ -34,12 +34,17 @@ The Linux runtime used the versions exported from `poetry.lock`, with the offici
 | `flan --help` and `plink2 --version` in a separate environment without training dependencies | PASS |
 | `pip check` in the Linux runtime | PASS |
 | Instantiate the global, server and client default configurations | PASS |
-| Regression tests | 13 passed |
+| Regression tests | 22 passed |
 | PLINK process launch | PASS; arguments and executable path are literal, shell metacharacters are not evaluated, child exit status is preserved |
-| Complete synthetic `prepare → fit → predict` workflow | PASS; all 8 subprocesses exited with status 0 |
+| Concurrent prediction requests | PASS; six-sample and single-sample requests share a reference cache, preserve their own IDs/counts and remove private workspaces |
+| Cache permissions | PASS; every surviving cache directory/file has no group or other permissions on POSIX |
+| Reference transfer failures | PASS in regression tests; interrupted copies, truncated responses and timeouts leave no completed cache entry |
+| Split validation | PASS; invalid fold counts and undersized populations fail clearly, valid three-fold splits retain every population |
+| Federated bind configuration | PASS in regression tests; QC/PCA use validated loopback addresses and reject external/wildcard hosts |
+| Complete synthetic `prepare → fit → predict` workflow | PASS; all 10 subprocesses exited with status 0 |
 | README citation and BibTeX metadata | Matched the publisher's article and BibTeX export |
 
-The regression suite covers CLI import without training dependencies, argument errors, missing prediction input without creating a cache, default configuration loading, shared fold-count overrides, consistent label encoding, PC column selection with family IDs, single-sample/constant-component scaling, complete validation/test batches, separate training/validation metric accumulation, and literal process invocation.
+The regression suite covers CLI import without training dependencies, argument errors, missing prediction input without creating a cache, default configuration loading, shared fold-count overrides, consistent label encoding, PC column selection with family IDs, single-sample/constant-component scaling, complete validation/test batches, separate training/validation metric accumulation, literal process invocation, private cache permissions, interrupted/short transfers, download timeouts, Windows source-path classification, missing `HOME`, fold/population validation and loopback-only server bindings. Remote-response and listener behavior are tested with controlled doubles; these checks do not establish a production federated transport or Windows runtime.
 
 PLINK is launched with a list of arguments and explicit `shell=False`. `FLAN_PLINK2` is the caller's trusted local executable selection, not a value derived from reference files, prediction inputs or remote metadata. Process-launch tests exercise executable paths with spaces, argument whitespace/quotes, semicolons, command substitutions, backticks, pipes and nonzero exit status. The two generic dynamic-subprocess audit rules are annotated only at this audited call; there is no file-wide or repository-wide scanner exclusion.
 
@@ -55,7 +60,10 @@ The [smoke-test script](../scripts/smoke_test.py) generates 128 synthetic refere
 | Training | 1 CPU epoch, batch size 4; `best_model.ckpt` written |
 | Prediction with uncompressed `.pvar` | 6 report rows; sample IDs preserved; all labels belong to the training vocabulary |
 | Prediction with compressed `.pvar.zst` | 1 report row; sample ID preserved; label belongs to the training vocabulary |
+| Concurrent requests | Six-sample and single-sample reports independently retain the expected IDs, row counts and class vocabulary; temporary workspaces removed |
 | Prediction outputs | `predictions.tsv` in each requested report directory |
+
+Predictions use separate private temporary directories while reading the same trained reference cache. Concurrent requests must use distinct report directories; reference preparation/training must not modify the cache during prediction. POSIX cache directories are owner-only, the CLI uses a private umask, and existing cache data permissions are tightened without following symbolic links.
 
 The script writes per-command logs and `summary.json`, including exit codes, output row counts, sample-ID checks and checkpoint presence, into its output directory. The output directory must be empty so an earlier reference cache cannot affect a new run.
 
@@ -78,6 +86,6 @@ A standard Linux `poetry install` may install CUDA libraries from the lockfile e
 
 - The full 1000 Genomes VCF was not downloaded or used for training. Its HTTPS endpoint was reachable and reported a 782,884,333-byte VCF; the reference population panel header was inspected.
 - The end-to-end trial used one fold and one epoch. The default five-fold, 1,024-epoch training run was not executed.
-- Federated server/client configurations were instantiated; a networked federated preparation or training session was not run. Federated `fit` and `predict` are not implemented by the current CLI.
+- Federated server/client configurations were instantiated; a networked federated preparation or training session was not run. The experimental Flower implementation has no native peer authentication; server binds are restricted to loopback, with remote peers requiring separately authenticated encrypted tunnels on a trusted host. Federated `fit` and `predict` are not implemented by the current CLI.
 - The trial establishes executable workflow and file-format compatibility. It does not benchmark ancestry accuracy or reproduce the paper's scientific results.
 - Other Python versions, operating systems, GPU execution and large-cohort resource requirements were not validated by the Linux end-to-end run.
