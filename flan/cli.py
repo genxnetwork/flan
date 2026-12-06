@@ -59,7 +59,10 @@ def plink2():
             )
         binary = str(Path(__file__).resolve().parent / "bin/linux/plink2")
     try:
-        result = subprocess.run([binary, *sys.argv[1:]], check=False)
+        # Audited boundary: FLAN_PLINK2 is the caller's trusted local executable.
+        # A literal argv list and shell=False preserve paths and metacharacters as data.
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit, python.lang.security.audit.dangerous-subprocess-use-tainted-env-args
+        result = subprocess.run([binary, *sys.argv[1:]], check=False, shell=False)
     except OSError as error:
         raise SystemExit(f"Cannot run PLINK 2 at {binary}: {error}") from error
     raise SystemExit(result.returncode)
