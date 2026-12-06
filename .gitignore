@@ -2,3 +2,5 @@
 lightning_logs
 mlruns
 test_data
+.venv/
+dist/

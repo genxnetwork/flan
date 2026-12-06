@@ -55,6 +55,7 @@ class BaseNet(LightningModule):
         self.mlflow_client = MlflowClient()
         self.history: List[Metric] = []
         self.epoch_history: List[StepMetrics] = []
+        self.validation_epoch_history: List[StepMetrics] = []
         self.logged_count = 0
 
     def _add_to_history(self, name: str, value, step: int):
@@ -98,7 +99,7 @@ class BaseNet(LightningModule):
         x, y = batch
         y_hat = self(x)
         loss = self.calculate_loss(y_hat, y)
-        self.epoch_history.append(StepMetrics(loss.item(), x.shape[0]))
+        self.validation_epoch_history.append(StepMetrics(loss.item(), x.shape[0]))
         return loss
 
     def calculate_avg_epoch_metric(self, metric_list: List[Tuple[float, int]]) -> float:
@@ -120,11 +121,11 @@ class BaseNet(LightningModule):
         self.epoch_history.clear()
 
     def on_validation_epoch_end(self) -> None:
-        avg_loss = self.calculate_avg_epoch_metric([(eh.loss, eh.batch_len) for eh in self.epoch_history])
+        avg_loss = self.calculate_avg_epoch_metric([(eh.loss, eh.batch_len) for eh in self.validation_epoch_history])
         self._add_to_history('val_loss', avg_loss, step=self.fl_current_epoch())
         # mlflow.log_metric('val_loss', avg_loss, self.fl_current_epoch())
         self.log('val_loss', avg_loss, prog_bar=True)
-        self.epoch_history.clear()
+        self.validation_epoch_history.clear()
 
     def fl_current_epoch(self):
         return (self.current_round - 1) * self.scheduler_params.epochs_in_round + self.current_epoch
@@ -228,17 +229,18 @@ class MLPClassifier(BaseNet):
 
         y_pred = torch.argmax(y_hat, dim=1)
         accuracy = (y_pred == y).float().mean()
-        self.epoch_history.append(StepMetrics(loss.item(), x.shape[0], accuracy=accuracy.detach().item()))
+        self.validation_epoch_history.append(StepMetrics(loss.item(), x.shape[0], accuracy=accuracy.detach().item()))
 
         return loss
 
     def on_validation_epoch_end(self) -> None:
-        avg_loss = self.calculate_avg_epoch_metric([(eh.loss, eh.batch_len) for eh in self.epoch_history])
-        avg_accuracy = self.calculate_avg_epoch_metric([(eh.accuracy, eh.batch_len) for eh in self.epoch_history])
+        avg_loss = self.calculate_avg_epoch_metric([(eh.loss, eh.batch_len) for eh in self.validation_epoch_history])
+        avg_accuracy = self.calculate_avg_epoch_metric([(eh.accuracy, eh.batch_len) for eh in self.validation_epoch_history])
         self._add_to_history('val_loss', avg_loss, step=self.fl_current_epoch())
         self._add_to_history('val_accuracy', avg_accuracy, step=self.fl_current_epoch())
         self.log('val_loss', avg_loss, prog_bar=True)
         self.log('val_accuracy', avg_accuracy)
+        self.validation_epoch_history.clear()
     
     def loader_metrics(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> ClfMetrics:
         loss = self.calculate_loss(y_pred, y_true)

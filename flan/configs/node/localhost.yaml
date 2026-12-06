@@ -1,0 +1,7 @@
+_target_: flan.NodeArgs
+client:
+  _target_: flan.ClientArgs
+  host: ${federation.host}
+  port: ${federation.qc_port}
+connect_iters: 20
+connect_timeout: 30

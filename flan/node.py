@@ -1,35 +1,16 @@
-from typing import Dict, Tuple, List, Optional
-import logging
-import os
-import sys
-from torch.nn.functional import cross_entropy
-import numpy
-import pandas
-from dataclasses import dataclass
-from pytorch_lightning import Trainer
-from tqdm import trange
-import mlflow
-import plotly.express as px
-import plotly.graph_objects as go
+"""Client preparation, federated fitting and local ancestry prediction."""
+from dataclasses import dataclass, field
+from pathlib import Path
 
-from .utils.cache import FileCache, CacheArgs
-from .pca import PCA, PCAArgs
-from .preprocess import (
-    QC, QCArgs, FedVariantQCNode, 
-    FoldSplitter, SplitArgs, 
-    SourceArgs, PgenCopy, PhenotypeExtractor,
-    FedVariantQCArgs,
-    Pruner, PrunerArgs
-)
-from .nn.models import MLPClassifier, BaseNet, ModelArgs, OptimizerArgs, SchedulerArgs
-from .nn.lightning import X, Y, DataModule
-from .nn.loader import LocalDataLoader
-from .glbl import TrainArgs
+from .glbl import GlobalAncestry, GlobalArgs, TrainArgs, PredArgs
+from .utils.cache import CacheArgs
+from .pca import PCAArgs
+from .preprocess import (QC, QCArgs, FedVariantQCNode, FoldSplitter, SplitArgs, SourceArgs,
+                         PgenCopy, PhenotypeExtractor, FedVariantQCArgs, Pruner, PrunerArgs)
+from .nn.models import ModelArgs, OptimizerArgs, SchedulerArgs
 from .fl_engine.utils import NodeArgs
+from .fl_engine.ancestry import FederationArgs, fit_client, prediction_features, read_model_metadata
 from .pca.federated_plink import FedPCANode, FedPCAClientArgs
-
-
-logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
 
 
 @dataclass
@@ -43,47 +24,64 @@ class NodeAncestryArgs:
     fed_qc: FedVariantQCArgs
     fed_pca: FedPCAClientArgs
     node: NodeArgs
+    federation: FederationArgs = field(default_factory=FederationArgs)
+    train: TrainArgs = field(default_factory=lambda: TrainArgs(batch_size=16))
+    predict: PredArgs = field(default_factory=lambda: PredArgs(None, 'reports'))
+    model: ModelArgs = field(default_factory=ModelArgs)
+    optimizer: OptimizerArgs = field(default_factory=OptimizerArgs)
+    scheduler: SchedulerArgs = field(default_factory=SchedulerArgs)
+
+    @property
+    def pca(self):
+        return PCAArgs(self.fed_pca.n_components)
 
 
-class NodeAncestry:
-    def __init__(self, args: NodeAncestryArgs) -> None:
-        if args.cache.path is None or args.cache.path == '':
-            args.cache.path = os.path.expanduser(f'~/.cache/flan/node_{args.name}')
-
-        if args.start_stage is None or args.start_stage == '':
-            args.start_stage = 'source'
-            
-        self.args = args
+class NodeAncestry(GlobalAncestry):
+    def __init__(self, args: NodeAncestryArgs):
+        if args.cache.path is None or str(args.cache.path) == '':
+            args.cache.path = Path.home() / '.cache' / 'flan' / f'node_{args.name}'
         args.cache.num_folds = 1
-        
-        self.cache = FileCache(args.cache)
+        if args.federation.n_components != args.fed_pca.n_components:
+            raise ValueError('Client PCA and federation.n_components must match')
+        adapter = GlobalArgs(args.cache, SourceArgs(), args.qc, SplitArgs(1), args.pca,
+                             args.train, args.predict, args.model, args.optimizer, args.scheduler)
+        super().__init__(adapter, cache_role='client')
+        self.args = args
         self.source = PgenCopy(args.source)
         self.phenotype_extractor = PhenotypeExtractor()
         self.local_variant_qc = QC(args.qc.variant)
         self.federated_variant_qc = FedVariantQCNode(args.fed_qc, args.node)
-        self.local_splitter = FoldSplitter(SplitArgs(num_folds=1))
+        self.local_splitter = self.sample_splitter
         self.federated_pca = FedPCANode(args.fed_pca, args.node)
         self.pruner = Pruner(args.prune)
-        self.stages = [
-            ('source', self.source),
-            ('phenotype', self.phenotype_extractor),
-            ('local_variant_qc', self.local_variant_qc),
-            ('pruner', self.pruner),
-            ('variant_qc', self.federated_variant_qc),
-            ('local_splitter', self.local_splitter),
-            ('pca', self.federated_pca)
-        ]
-        
-        if args.start_stage not in [stage for stage, _ in self.stages]:
-            raise ValueError(f'invalid start stage: {args.start_stage}')
-        
-        stage_start_idx = [i for i, (stage, _) in enumerate(self.stages) if stage == args.start_stage][0]
-        self.stages = self.stages[stage_start_idx:]
+        self.stages = [('source', self.source), ('phenotype', self.phenotype_extractor),
+                       ('local_variant_qc', self.local_variant_qc), ('pruner', self.pruner),
+                       ('variant_qc', self.federated_variant_qc), ('local_splitter', self.local_splitter),
+                       ('pca', self.federated_pca)]
+        start = args.start_stage or 'source'
+        names = [name for name, _ in self.stages]
+        if start not in names:
+            raise ValueError(f'invalid start stage: {start}')
+        self.stages = self.stages[names.index(start):]
 
-        
-    def prepare(self) -> None:
-        
-        for stage, node in self.stages:        
-            print(f'running stage {stage} from {self.stages}')
-            node.fit_transform(self.cache)
-            
+    def prepare(self):
+        if self._prediction_owner is not None:
+            raise RuntimeError('Close the active prediction before preparing this workflow')
+        with self.cache.operation(exclusive=True):
+            self.cache.invalidate_prepared()
+            for name, stage in self.stages:
+                print(f'Running client preparation stage {name}', flush=True)
+                stage.fit_transform(self.cache)
+            self.cache.mark_prepared(self.args.pca.n_components)
+
+    def fit(self):
+        if self._prediction_owner is not None:
+            raise RuntimeError('Close the active prediction before fitting this workflow')
+        fit_client(self.args.federation, self.cache, self.args.train, self.args.optimizer,
+                   self.args.scheduler, self.args.node, self.args.name)
+
+    def _check_prediction_model(self):
+        read_model_metadata(self.cache, self.args.pca.n_components)
+
+    def _load_data_for_prediction(self, fold):
+        return prediction_features(self.cache, self.args.pca.n_components)

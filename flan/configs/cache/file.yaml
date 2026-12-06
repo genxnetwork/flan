@@ -1,0 +1,3 @@
+_target_: flan.utils.cache.CacheArgs
+path: ~/.cache/deep_ancestry
+num_folds: 5
