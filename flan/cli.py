@@ -56,6 +56,7 @@ def flan():
 
 def plink2():
     """Run the bundled Linux x86-64 binary, or an explicitly selected PLINK 2."""
+    os.umask(0o077)
     binary = os.environ.get("FLAN_PLINK2")
     if not binary:
         if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):

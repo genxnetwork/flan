@@ -51,7 +51,7 @@ The workflow below uses a source checkout on Linux x86-64, where the bundled PLI
 
    The default source is the 1000 Genomes Affymetrix reference VCF and population panel. To use local reference data, override `source.link=/absolute/path/to/reference.vcf.gz` and `source.panel=/absolute/path/to/panel.tsv` together. The tab-separated panel must have `sample`/`pop` (or `IID`/`ancestry`) columns and supported 1000 Genomes population labels. Use a fresh `cache.path` when changing reference data; reuse that same cache for subsequent preparation, fitting and prediction.
 
-   The default cache is `Path.home() / '.cache' / 'flan'`, including when `HOME` is unset. On POSIX, cache directories are owner-only, existing cache permissions are tightened, and the CLI creates files with a private umask. Use a dedicated directory for `cache.path`; symbolic links inside an existing cache are rejected. Transfers use a 30-second socket timeout (`+source.timeout=60` overrides it) and publish completed files atomically.
+   The default cache is `Path.home() / '.cache' / 'deep_ancestry'`, including when `HOME` is unset. On POSIX, cache directories are owner-only, existing cache permissions are tightened, and the CLI creates files with a private umask. Use a dedicated directory for `cache.path`; symbolic links inside an existing cache are rejected. Transfers use a 30-second socket timeout (`+source.timeout=60` overrides it), validate gzip/VCF or panel structure, and publish completed files atomically. Download fingerprints are checked before reusing source files; legacy source files without verification metadata are obtained again. For a remote response without `Content-Length`, provide its expected digest with `+source.reference_sha256=...` or `+source.panel_sha256=...`.
 
 4. Prepare the reference data before fitting the global model:
 
@@ -60,9 +60,11 @@ The workflow below uses a source checkout on Linux x86-64, where the bundled PLI
    poetry run flan global fit
    ```
 
-   `prepare` obtains the reference data, performs quality control, creates stratified training/validation/test splits and computes PCA. `fit` uses these cached results; it does not prepare them automatically. The default VCF download alone is about 783 MB, before cached genotypes and per-fold outputs. Preparation and training can take substantial time and disk space.
+   `prepare` obtains the reference data, performs quality control, creates stratified training/validation/test splits and computes PCA. `fit` uses these cached results; it does not prepare them automatically. Preparation/training completion markers prevent incomplete generations or stale checkpoints from being consumed. An interrupted preparation requires a successful `prepare` before `fit`; an interrupted fit requires a successful `fit` before prediction. Existing cache locations are preserved, but caches created without these markers must complete `prepare` and `fit` once before reuse. The default VCF download alone is about 783 MB, before cached genotypes and per-fold outputs. Preparation and training can take substantial time and disk space.
 
    Use `cache.num_folds=1` for an 80/10/10 split or at least three folds for cross-validation. Every population must be represented in every training, validation and test partition; undersized panels fail with population counts and a clear split error.
+
+   `train.batch_size` sets the number of samples per training batch (16 by default). The final incomplete batch is retained, so a training partition with fewer samples still produces an optimization step. In the Python `DataModule` API, `drop_last=False` controls this behavior; explicitly setting it to `True` discards that final training batch. Validation and test loaders always retain every sample.
 
 5. Supply your own prediction data as a PLINK 2 file set: `sample.pgen`, `sample.pvar` (or `sample.pvar.zst`) and `sample.psam`. If your data is in VCF format, first convert it with PLINK 2:
 
@@ -73,7 +75,7 @@ The workflow below uses a source checkout on Linux x86-64, where the bundled PLI
 
    Replace the example paths with your own. `predict.pfile` is the shared file prefix without an extension, not a VCF filename. Predictions are written to `predictions.tsv` inside `predict.report_dir`. Reuse the same cache configuration as preparation and fitting, since prediction loads the trained model and PCA from that cache.
 
-   Concurrent predictions share the read-only reference/model cache and use separate temporary input/projection directories, removed when each CLI invocation finishes. Give simultaneous requests different report directories. Do not prepare or fit into a cache while predictions are using it.
+   Concurrent predictions share the read-only reference/model cache and use separate temporary input/projection directories, removed when each CLI invocation finishes. Give simultaneous requests different report directories. Preparation and fitting take an exclusive cache lock; predictions hold shared read locks, so modifying jobs wait for active predictions. After an abrupt exit, unlocked prediction workspaces are reclaimed when the cache next opens. These locks are intended for a local filesystem on one host. In the Python API, one `GlobalAncestry` instance supports one prediction lifecycle at a time: call `prepare_for_prediction()`, `predict()`, then `close()` from the same thread; use separate instances for concurrent requests.
 
 For a small offline trial using synthetic data and one CPU training epoch:
 

@@ -2,6 +2,73 @@ from typing import Tuple
 from pathlib import Path
 from dataclasses import dataclass, field
 import os
+import json
+import shutil
+import tempfile
+import uuid
+from contextlib import contextmanager
+from threading import local
+
+
+@contextmanager
+def atomic_path(destination: Path):
+    """Publish one private file after its writer completes successfully."""
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.' + destination.name,
+                                     suffix='.part', delete=False) as output:
+        temporary = Path(output.name)
+    try:
+        yield temporary
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def locked_file(path: Path, exclusive: bool = True, blocking: bool = True):
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(descriptor, 'r+b') as handle:
+        if os.name == 'posix':
+            import fcntl
+            operation = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+            fcntl.flock(handle, operation | (0 if blocking else fcntl.LOCK_NB))
+        else:
+            import msvcrt
+            if os.fstat(handle.fileno()).st_size == 0:
+                handle.write(b'\0')
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+        try:
+            yield
+        finally:
+            if os.name == 'posix':
+                fcntl.flock(handle, fcntl.LOCK_UN)
+            else:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+class PredictionWorkspace:
+    """A private workspace with an OS lease released even after process death."""
+    def __init__(self, root: Path):
+        name = 'prediction-' + uuid.uuid4().hex
+        self.path = root / name
+        self.lease_path = root / ('.' + name + '.lock')
+        self.lease = locked_file(self.lease_path)
+        self.lease.__enter__()
+        try:
+            self.path.mkdir(mode=0o700)
+        except BaseException:
+            self.lease.__exit__(None, None, None)
+            self.lease_path.unlink(missing_ok=True)
+            raise
+
+    def close(self):
+        try:
+            shutil.rmtree(self.path)
+        finally:
+            self.lease.__exit__(None, None, None)
+            self.lease_path.unlink(missing_ok=True)
 
 
 def validate_num_folds(num_folds: int) -> None:
@@ -19,7 +86,7 @@ PCA_EXTENSIONS = {
 
 @dataclass
 class CacheArgs:
-    path: Path = field(default_factory=lambda: Path.home() / '.cache' / 'flan')
+    path: Path = field(default_factory=lambda: Path.home() / '.cache' / 'deep_ancestry')
     num_folds: int = 5
 
     def __post_init__(self):
@@ -30,28 +97,104 @@ class FileCache:
     def __init__(self, args: CacheArgs) -> None:
         self.root = Path(args.path).expanduser()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if os.name == 'posix':
-            if self.root.is_symlink():
-                raise ValueError('The cache root must not be a symbolic link')
-            self.root.chmod(0o700)
-            # Tighten caches created by older releases, without following symlinks.
-            for directory, dirs, files in os.walk(self.root, followlinks=False):
-                for name in dirs + files:
-                    if (Path(directory) / name).is_symlink():
-                        raise ValueError(f'Symbolic links are not supported in the cache: {Path(directory) / name}')
-                # A simultaneous prediction owns and removes its private workspace.
-                dirs[:] = [name for name in dirs if not name.startswith('prediction-')]
-                for name in dirs + files:
-                    entry = Path(directory) / name
-                    entry.chmod(0o700 if entry.is_dir() else 0o600)
-        for subdir in ['ids', 'phenotypes', 'genotypes', 'plots', 'checkpoints']:
-            (self.root / subdir).mkdir(mode=0o700, exist_ok=True)
-            for fold in range(args.num_folds):
-                (self.root / subdir / f'fold_{fold}').mkdir(mode=0o700, exist_ok=True)
+        if self.root.is_symlink():
+            raise ValueError('The cache root must not be a symbolic link')
+        self._operations = local()
+        with self.operation(exclusive=False):
+            self._reclaim_workspaces()
+            if os.name == 'posix':
+                if self.root.is_symlink():
+                    raise ValueError('The cache root must not be a symbolic link')
+                self.root.chmod(0o700)
+                # Tighten caches created by older releases, without following symlinks.
+                for directory, dirs, files in os.walk(self.root, followlinks=False):
+                    for name in dirs + files:
+                        if (Path(directory) / name).is_symlink():
+                            raise ValueError(f'Symbolic links are not supported in the cache: {Path(directory) / name}')
+                    # Active prediction workspaces hold their own OS leases.
+                    dirs[:] = [name for name in dirs if not name.startswith('prediction-')]
+                    for name in dirs + files:
+                        entry = Path(directory) / name
+                        entry.chmod(0o700 if entry.is_dir() else 0o600)
+            for subdir in ['ids', 'phenotypes', 'genotypes', 'plots', 'checkpoints']:
+                (self.root / subdir).mkdir(mode=0o700, exist_ok=True)
+                for fold in range(args.num_folds):
+                    (self.root / subdir / f'fold_{fold}').mkdir(mode=0o700, exist_ok=True)
 
         self.num_folds = args.num_folds
         self.prediction_root = None
             
+    @contextmanager
+    def operation(self, exclusive: bool = True, blocking: bool = True):
+        depth = getattr(self._operations, 'depth', 0)
+        if depth:
+            if exclusive and not self._operations.exclusive:
+                raise RuntimeError('Cannot upgrade a shared cache operation to a writer')
+            self._operations.depth += 1
+            try:
+                yield
+            finally:
+                self._operations.depth -= 1
+            return
+        with locked_file(self.root / '.operation.lock', exclusive, blocking):
+            self._operations.depth = 1
+            self._operations.exclusive = exclusive
+            try:
+                yield
+            finally:
+                self._operations.depth = 0
+
+    def _reclaim_workspaces(self):
+        for lease_path in self.root.glob('.prediction-*.lock'):
+            if lease_path.is_symlink():
+                raise ValueError(f'Symbolic links are not supported in the cache: {lease_path}')
+            try:
+                with locked_file(lease_path, blocking=False):
+                    workspace = self.root / lease_path.name[1:-5]
+                    if workspace.is_symlink():
+                        raise ValueError(f'Symbolic links are not supported in the cache: {workspace}')
+                    if workspace.exists():
+                        shutil.rmtree(workspace)
+                    lease_path.unlink(missing_ok=True)
+            except (BlockingIOError, PermissionError):
+                continue
+
+    def invalidate_prepared(self):
+        (self.root / '.prepared.json').unlink(missing_ok=True)
+        self.invalidate_fitted()
+
+    def invalidate_fitted(self):
+        (self.root / '.fitted.json').unlink(missing_ok=True)
+
+    def mark_prepared(self, n_components: int):
+        marker = self.root / '.prepared.json'
+        with atomic_path(marker) as temporary:
+            temporary.write_text(json.dumps({'num_folds': self.num_folds, 'n_components': n_components,
+                                             'generation': uuid.uuid4().hex}))
+
+    def require_prepared(self, n_components: int):
+        try:
+            marker = json.loads((self.root / '.prepared.json').read_text())
+        except (OSError, ValueError) as error:
+            raise ValueError('Reference cache is not prepared; run flan global prepare successfully before fit/predict') from error
+        if marker.get('num_folds') != self.num_folds or marker.get('n_components') != n_components or not marker.get('generation'):
+            raise ValueError('Prepared cache configuration differs; reuse its fold/PC settings or run prepare again')
+        return marker
+
+    def mark_fitted(self, n_components: int):
+        prepared = self.require_prepared(n_components)
+        with atomic_path(self.root / '.fitted.json') as temporary:
+            temporary.write_text(json.dumps({'generation': prepared['generation']}))
+
+    def require_fitted(self, n_components: int):
+        prepared = self.require_prepared(n_components)
+        try:
+            fitted = json.loads((self.root / '.fitted.json').read_text())
+        except (OSError, ValueError) as error:
+            raise ValueError('Reference model is not fitted; run flan global fit successfully before predict') from error
+        if fitted != {'generation': prepared['generation']}:
+            raise ValueError('Reference model belongs to another preparation; run flan global fit again')
+
     def vcf(self) -> Tuple[Path, Path]:
         return self.root / 'affymetrix.vcf.gz', self.root / 'affymetrix.vcf.gz.tbi'
     
