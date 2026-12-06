@@ -3,13 +3,16 @@ from itertools import product
 import pandas
 import numpy
 from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
-from ..utils.cache import FileCache
+from ..utils.cache import FileCache, validate_num_folds
 from ..utils.plink import run_plink
 
 
 @dataclass
 class SplitArgs:
     num_folds: int = 5
+
+    def __post_init__(self):
+        validate_num_folds(self.num_folds)
 
 
 class FoldSplitter:
@@ -32,42 +35,55 @@ class FoldSplitter:
         ids = pandas.read_table(cache.ids_path()).rename(columns={'#IID': 'IID'}).filter(['FID', 'IID'])
         if y is not None:
             y = y.reindex(pandas.Index(ids['IID']))
-        indices = numpy.arange(ids.shape[0])
+        counts = None if y is None else y.value_counts().to_dict()
+        try:
+            if y is not None:
+                if y.isna().any():
+                    raise ValueError('the panel has missing labels for prepared sample IDs')
+                if min(counts.values(), default=0) < max(3, self.args.num_folds):
+                    raise ValueError('each population needs samples in training, validation and test partitions')
+            partitions = self._partition_indices(len(ids), y, random_state)
+            if y is not None:
+                expected = set(y)
+                if any(set(y.iloc[indices]) != expected for fold in partitions for indices in fold):
+                    raise ValueError('a partition would omit a population')
+        except ValueError as error:
+            raise ValueError(
+                f'Cannot split reference samples with num_folds={self.args.num_folds}; '
+                f'population counts={counts}: {error}. '
+                'Provide more samples per population or choose a compatible fold count.'
+            ) from error
+
+        # Validate all folds before writing any split files.
+        for fold_index, fold in enumerate(partitions):
+            for indices, part in zip(fold, ['train', 'val', 'test']):
+                ids.iloc[indices].to_csv(cache.ids_path(fold_index, part), sep='\t', index=False)
+
+    def _partition_indices(self, size, y, random_state):
+        indices = numpy.arange(size)
         if self.args.num_folds == 1:
-            train_indices, val_test_indices = train_test_split(indices,
-                                                          train_size=0.8,
-                                                          random_state=random_state,
-                                                          stratify=None if y is None else y)
-            val_indices, test_indices = train_test_split(val_test_indices,
-                                                          train_size=0.5,
-                                                          random_state=random_state,
-                                                          stratify=None if y is None else y.iloc[val_test_indices])
+            train, remainder = train_test_split(
+                indices, train_size=0.8, random_state=random_state, stratify=y,
+            )
+            val, test = train_test_split(
+                remainder, train_size=0.5, random_state=random_state,
+                stratify=None if y is None else y.iloc[remainder],
+            )
+            return [(train, val, test)]
 
-            for part_indices, part in zip([train_indices, val_indices, test_indices], ['train', 'val', 'test']):
-                out_path = cache.ids_path(0, part)
-                ids.iloc[part_indices, :].to_csv(out_path, sep='\t', index=False)
-            
-            return None
-        
-        
         if y is None:
-            # regular KFold
-            kfsplit = KFold(n_splits=self.args.num_folds, shuffle=True, random_state=random_state).split(ids)
+            folds = KFold(n_splits=self.args.num_folds, shuffle=True, random_state=random_state).split(indices)
         else:
-            # stratified KFold, for categorical and possibly binary phenotypes
-            y = y.reindex(pandas.Index(ids['IID']))
-            kfsplit = StratifiedKFold(n_splits=self.args.num_folds, shuffle=True, random_state=random_state).split(ids, y=y)
-            
-        for fold_index, (train_val_indices, test_indices) in enumerate(kfsplit):
-            train_indices, val_indices = train_test_split(train_val_indices,
-                                                          train_size=(self.args.num_folds - 2) / (self.args.num_folds - 1),
-                                                          random_state=random_state,
-                                                          stratify=None if y is None else y.iloc[train_val_indices])
+            folds = StratifiedKFold(n_splits=self.args.num_folds, shuffle=True, random_state=random_state).split(indices, y)
+        partitions = []
+        for train_val, test in folds:
+            train, val = train_test_split(
+                train_val, train_size=(self.args.num_folds - 2) / (self.args.num_folds - 1),
+                random_state=random_state, stratify=None if y is None else y.iloc[train_val],
+            )
+            partitions.append((train, val, test))
+        return partitions
 
-            for indices, part in zip([train_indices, val_indices, test_indices], ['train', 'val', 'test']):
-                out_path = cache.ids_path(fold_index, part)
-                ids.iloc[indices, :].to_csv(out_path, sep='\t', index=False)
-                
     def _split_genotypes(self, cache: FileCache) -> None:
         for fold_index, part in product(range(cache.num_folds), ['train', 'val', 'test']):
             run_plink(

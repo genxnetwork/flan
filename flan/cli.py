@@ -8,6 +8,8 @@ import sys
 
 
 def flan():
+    # Genomic inputs, reports and child-process outputs are private by default.
+    os.umask(0o077)
     parser = argparse.ArgumentParser(
         description="Prepare, train and predict genetic ancestry.",
         epilog="Configuration overrides use Hydra key=value syntax, without --.",
@@ -43,9 +45,13 @@ def flan():
     if options.command == "predict" and not args.predict.pfile:
         parser.error("prediction requires predict.pfile=/path/to/PLINK_prefix")
     workflow = {"global": GlobalAncestry, "client": NodeAncestry, "server": AncestryServer}[options.mode](args)
-    if options.command == "predict":
-        workflow.prepare_for_prediction()
-    getattr(workflow, options.command)()
+    try:
+        if options.command == "predict":
+            workflow.prepare_for_prediction()
+        getattr(workflow, options.command)()
+    finally:
+        if options.mode == "global":
+            workflow.close()
 
 
 def plink2():

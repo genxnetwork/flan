@@ -14,6 +14,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import shutil
 import torch
+import tempfile
 from pathlib import Path
 
 from .utils.cache import FileCache, CacheArgs
@@ -57,10 +58,11 @@ class GlobalArgs:
 class GlobalAncestry:
     def __init__(self, args: GlobalArgs) -> None:
         if args.cache.path is None or args.cache.path == '':
-            args.cache.path = os.path.expanduser('~/.cache/deep_ancestry')
+            args.cache.path = Path.home() / '.cache' / 'flan'
         
         self.args = args
         self.cache = FileCache(args.cache)
+        self._prediction_workspace = None
         self.tg_downloader = TGDownloader(args.source)
         self.variant_qc = QC(args.qc.variant)
         self.sample_qc = QC(args.qc.sample)
@@ -105,7 +107,7 @@ class GlobalAncestry:
         with open(self.cache.target_plot_path(fold, 'train'), 'wb') as file:
             file.write(fig.to_image('png'))
     
-    def _load_data(self, fold: int) -> Tuple[X, Y]:
+    def _load_data(self, fold: int, plot: bool = True) -> Tuple[X, Y]:
         
         x, y = self.data_loader.load(self.cache, fold)
         
@@ -118,7 +120,8 @@ class GlobalAncestry:
         for part, matrix in zip(['train', 'val', 'test'], [x.train, x.val, x.test]):
             print(f'{part} normalized stds: {numpy.array2string(matrix.std(axis=0), precision=3, floatmode="fixed")}')
 
-        self._plot_target_distribution(y, fold)
+        if plot:
+            self._plot_target_distribution(y, fold)
         return x, y
 
     @staticmethod
@@ -128,7 +131,7 @@ class GlobalAncestry:
         return values * scale
     
     def _load_data_for_prediction(self, fold: int) -> numpy.ndarray:
-        x, y = self._load_data(fold)
+        x, y = self._load_data(fold, plot=False)
         train_stds = x.train.std(axis=0)
         x_pred, target_names = self.data_loader.load_for_prediction(self.cache)
         x_pred = self._rescale_components(x_pred, train_stds)
@@ -181,12 +184,17 @@ class GlobalAncestry:
                 raise FileNotFoundError(f'Missing prediction input: {prefix + ext}')
         if not any(Path(prefix + ext).is_file() for ext in ['.pvar', '.pvar.zst']):
             raise FileNotFoundError(f'Missing prediction variants: {prefix}.pvar or {prefix}.pvar.zst')
+        self.close()
+        self._prediction_workspace = tempfile.TemporaryDirectory(prefix='prediction-', dir=self.cache.root)
+        self.cache.prediction_root = Path(self._prediction_workspace.name)
         for ext in ['.pgen', '.pvar', '.psam', '.pvar.zst']:
             source = Path(prefix + ext)
             destination = Path(str(self.cache.pfile_path(part='pred')) + ext)
             if source.is_file():
                 if source.resolve() != destination.resolve():
-                    shutil.copy(source, destination)
+                    shutil.copyfile(source, destination)
+                    if os.name == 'posix':
+                        destination.chmod(0o600)
             elif destination.exists():
                 destination.unlink()
         
@@ -199,6 +207,12 @@ class GlobalAncestry:
         
         self.pca.predict(self.cache)
         print(f'Global ancestry inference data preparation finished')
+
+    def close(self) -> None:
+        if self._prediction_workspace is not None:
+            self._prediction_workspace.cleanup()
+            self._prediction_workspace = None
+            self.cache.prediction_root = None
     
     def predict(self) -> None:
         '''

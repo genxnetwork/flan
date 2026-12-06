@@ -93,7 +93,7 @@ class FedVariantQCServer:
     def fit_transform(self, cache: FileCache) -> None:
         config = ServerConfig(num_rounds=1)
         server = start_server(
-            server_address=f'{self.args.host}:{self.args.port}',
+            server_address=self.args.listen_address(),
             strategy=FedVariantStrategy(freq_path=cache.pfile_path().with_suffix('.freq'), **self.args.strategy_args),
             config=config,
             # we need it because of the large number of variants, for example 1000G dataset has at least 10M variants

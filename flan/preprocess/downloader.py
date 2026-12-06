@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 from typing import Optional
 import pandas
-from urllib.request import urlretrieve
+from urllib.request import urlopen
 import logging
 from tqdm import tqdm
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
+import tempfile
+import math
 from urllib.parse import urlparse
 
 from ..utils.cache import FileCache
@@ -16,6 +18,11 @@ from ..utils.plink import run_plink
 class SourceArgs:
     link: Optional[str] = None
     panel: Optional[str] = None
+    timeout: float = 30.0
+
+    def __post_init__(self):
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError('source.timeout must be a positive, finite number of seconds')
 
 
 TG_SUPERPOP_DICT = {'ACB': 'AFR', 'ASW': 'AFR', 'ESN': 'AFR', 'GWD': 'AFR', 'LWK': 'AFR', 'MSL': 'AFR', 'YRI': 'AFR', 
@@ -32,17 +39,35 @@ class TGDownloader:
         self.panel_link = args.panel or "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/supporting/hd_genotype_chip/affy_samples.20141118.panel"
         
     def _download_file(self, link: str, output_path: Path) -> None:
-        if not output_path.exists():
-            if not urlparse(link).scheme:
-                shutil.copyfile(Path(link).expanduser(), output_path)
-                return
-            with tqdm(total=100, desc='Downloading file', unit='MB') as pbar:
-                def reporthook(blocknum, blocksize, totalsize):
-                    pbar.update(max(0, blocknum * blocksize // 1e+6 - pbar.n))
-                urlretrieve(link, output_path, reporthook)
-                logging.info(f'Downloaded {link} to {output_path}')            
-        else:
+        if output_path.exists():
             logging.info(f'File {output_path} already exists')
+            return
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=output_path.parent, prefix='.' + output_path.name,
+                                             suffix='.part', delete=False) as output:
+                temporary_path = Path(output.name)
+                if not urlparse(link).scheme or PureWindowsPath(link).drive:
+                    with Path(link).expanduser().open('rb') as source:
+                        shutil.copyfileobj(source, output)
+                else:
+                    with urlopen(link, timeout=self.args.timeout) as source:
+                        total = source.headers.get('Content-Length')
+                        total = int(total) if total is not None else None
+                        with tqdm(total=total, desc='Downloading file', unit='B', unit_scale=True) as pbar:
+                            while True:
+                                chunk = source.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                output.write(chunk)
+                                pbar.update(len(chunk))
+                        if total is not None and output.tell() != total:
+                            raise OSError(f'Incomplete download: expected {total} bytes, got {output.tell()}')
+            temporary_path.replace(output_path)
+            logging.info(f'Downloaded {link} to {output_path}')
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
     
     def _create_keep_samples_file(self, cache: FileCache):
         sf_path = cache.keep_samples_path()
