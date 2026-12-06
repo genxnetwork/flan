@@ -23,7 +23,7 @@ class QC:
             pfile_args.append('vzs')
         run_plink(args_list=pfile_args + ['--make-pgen'],
                   args_dict={**{'--out': str(cache.pfile_path()), # Merging dicts here
-                                '--set-missing-var-ids': '@:#'},
+                                '--set-missing-var-ids': '@:#:$r:$a'},
                              **self.qc_config})
     
     
@@ -33,5 +33,5 @@ class QC:
             pfile_args.append('vzs')
         run_plink(args_list=['--make-pgen'] + pfile_args,
                   args_dict={**{'--out': str(dest_path),
-                                '--set-missing-var-ids': '@:#'},
+                                '--set-missing-var-ids': '@:#:$r:$a'},
                              **self.qc_config})

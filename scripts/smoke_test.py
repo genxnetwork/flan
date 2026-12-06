@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 
-def write_vcf(path, sample_names, seed):
+def write_vcf(path, sample_names, seed, missing_variant_ids=False):
     rng = random.Random(seed)
     with gzip.open(path, "wt") as output:
         output.write("##fileformat=VCFv4.2\n##contig=<ID=1,length=1000000>\n")
@@ -28,22 +28,27 @@ def write_vcf(path, sample_names, seed):
                 f"{int(rng.random() < frequency)}/{int(rng.random() < frequency)}"
                 for _ in sample_names
             ]
-            output.write(f"1\t{1000 + variant * 100}\trs{variant}\tA\tG\t.\tPASS\t.\tGT\t")
+            position = 1000 if missing_variant_ids and variant == 1 else 1000 + variant * 100
+            alternate = 'C' if missing_variant_ids and variant == 1 else 'G'
+            identifier = '.' if missing_variant_ids and variant < 3 else f'rs{variant}'
+            output.write(f"1\t{position}\t{identifier}\tA\t{alternate}\t.\tPASS\t.\tGT\t")
             output.write("\t".join(genotypes) + "\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument('--missing-variant-ids', action='store_true',
+                        help='exercise missing IDs, including distinct alleles at the same position')
     options = parser.parse_args()
     root = (options.output_dir or Path(tempfile.mkdtemp(prefix="flan-smoke-"))).resolve()
     if root.exists() and any(root.iterdir()):
         parser.error("--output-dir must be empty to avoid reusing cached reference data")
     root.mkdir(parents=True, exist_ok=True)
     samples = [f"synthetic_{index:03}" for index in range(128)]
-    write_vcf(root / "reference.vcf.gz", samples, 17)
-    write_vcf(root / "prediction.vcf.gz", [f"prediction_{i}" for i in range(6)], 23)
-    write_vcf(root / "single.vcf.gz", ["0001"], 29)
+    write_vcf(root / "reference.vcf.gz", samples, 17, options.missing_variant_ids)
+    write_vcf(root / "prediction.vcf.gz", [f"prediction_{i}" for i in range(6)], 23, options.missing_variant_ids)
+    write_vcf(root / "single.vcf.gz", ["0001"], 29, options.missing_variant_ids)
     with (root / "panel.tsv").open("w") as output:
         output.write("sample\tpop\tin phase 3\n")
         for index, sample in enumerate(samples):
@@ -55,7 +60,8 @@ def main():
     binary_dir = Path(sys.executable).parent
     env["PATH"] = str(binary_dir) + os.pathsep + env.get("PATH", "")
     results = {"python": platform.python_version(), "platform": platform.platform(),
-               "training_samples": 128, "variants": 512, "epochs": 1, "checks": [], "outputs": {}}
+               "training_samples": 128, "variants": 512, "epochs": 1,
+               "missing_variant_ids": options.missing_variant_ids, "checks": [], "outputs": {}}
     results_lock = Lock()
 
     def execute(name, command):
@@ -84,6 +90,14 @@ def main():
     execute("cli-help", [flan, "--help"])
     execute("check-config", [flan, "global", "prepare", "--check-config", *common])
     execute("prepare", [flan, "global", "prepare", *common])
+    if options.missing_variant_ids:
+        with (root / 'cache/genotypes/genotype.pvar').open() as source:
+            variants = list(csv.DictReader((line for line in source if not line.startswith('##')), delimiter='\t'))
+        ids = [row['ID'] for row in variants]
+        assert '.' not in ids and len(set(ids)) == len(ids)
+        assert {'1:1000:A:G', '1:1000:A:C', '1:1200:A:G'}.issubset(ids)
+        assert 'rs3' in ids, 'existing variant IDs must remain unchanged'
+        results['allele_qualified_variant_ids'] = True
     execute("fit", [flan, "global", "fit", *common])
     def check_report(name, expected_rows, report_dir):
         with (report_dir / "predictions.tsv").open() as report:

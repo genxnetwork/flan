@@ -28,14 +28,37 @@ class Y:
         return new_y
 
 
-def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False, classes=None) -> numpy.ndarray:
+def _read_sample_table(path):
+    data = pandas.read_table(path, dtype={'IID': str, '#IID': str}).rename(columns={'#IID': 'IID'})
+    if 'IID' not in data:
+        raise ValueError(f'Sample table requires an IID column: {path}')
+    ids = data['IID']
+    if ids.empty or ids.isna().any() or ids.str.strip().eq('').any() or ids.duplicated().any():
+        raise ValueError(f'Sample IIDs must be nonempty and unique: {path}')
+    return data.set_index('IID')
+
+
+def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False, classes=None, keep_iids=None) -> numpy.ndarray:
     """
     :param phenotype_path: Phenotypes location
     :param out_type: convert to type
     :param encode: whether phenotypes are strings and we want to code them as ints)
+    :param keep_iids: optional exact subset/order; every requested IID must have a phenotype
     """
-    data = pandas.read_table(phenotype_path)
+    data = _read_sample_table(phenotype_path)
+    if keep_iids is not None:
+        requested = pandas.Index(keep_iids)
+        if requested.empty or requested.hasnans or requested.has_duplicates:
+            raise ValueError('Requested phenotype IIDs must be nonempty and unique')
+        requested = requested.astype(str)
+        if not requested.isin(data.index).all():
+            raise ValueError(f'Requested IIDs are missing from the phenotype table: {phenotype_path}')
+        data = data.reindex(requested)
+    if data.shape[1] == 0:
+        raise ValueError(f'Phenotype table requires a label column: {phenotype_path}')
     data = data.iloc[:, -1].values
+    if pandas.isna(data).any():
+        raise ValueError(f'Missing phenotype labels: {phenotype_path}')
     if encode:
         classes = numpy.unique(data) if classes is None else classes
         lookup = {label: index for index, label in enumerate(classes)}
@@ -49,12 +72,17 @@ def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False
 def load_plink_pcs(path, order_as_in_file=None):
     """ Loads PLINK's eigenvector matrix (e.g. to be used as X for TG). If @order_as_in_file is not None,
      reorder rows of the matrix to match (IID-wise) rows of the file """
-    df = pandas.read_csv(path, sep='\t', dtype={'#IID': str, 'IID': str, '#FID': str, 'FID': str}).rename(columns={'#IID': 'IID'}).set_index('IID')
-    df = df.filter(regex=r'^PC\d+_AVG$')
+    df = _read_sample_table(path).filter(regex=r'^PC\d+_AVG$')
+    if df.shape[1] == 0 or not numpy.isfinite(df.to_numpy(dtype=float)).all():
+        raise ValueError(f'PCA scores must contain finite PC columns: {path}')
 
     if order_as_in_file is not None:
-        y = pandas.read_csv(order_as_in_file, sep='\t', dtype={'IID': str}).set_index('IID')
-        assert len(df) == len(y)
+        y = _read_sample_table(order_as_in_file)
+        missing = y.index.difference(df.index)
+        unexpected = df.index.difference(y.index)
+        if len(missing) or len(unexpected):
+            raise ValueError(f'PCA/phenotype IID mismatch: {len(missing)} missing score IDs, '
+                             f'{len(unexpected)} unexpected score IDs in {path}')
         df = df.reindex(y.index)
 
     return df
@@ -74,7 +102,7 @@ class LocalDataLoader:
 
     def load(self, cache: FileCache, fold: int, classes=None) -> Tuple[X, Y]:
 
-        classes = numpy.unique(pandas.read_table(cache.phenotype_path(fold, 'train')).iloc[:, -1]) if classes is None else classes
+        classes = numpy.unique(load_phenotype(cache.phenotype_path(fold, 'train'), out_type=str)) if classes is None else classes
         y_train = self._load_phenotype(cache.phenotype_path(fold, 'train'), classes)
         y_val = self._load_phenotype(cache.phenotype_path(fold, 'val'), classes)
         y_test = self._load_phenotype(cache.phenotype_path(fold, 'test'), classes)

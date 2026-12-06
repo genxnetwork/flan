@@ -1,0 +1,72 @@
+"""Reject incomplete or ambiguous sample alignment before model fitting."""
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy
+
+from flan.nn.loader import LocalDataLoader, load_phenotype, load_plink_pcs
+from flan.utils.cache import CacheArgs, FileCache
+
+
+class SampleAlignmentTests(unittest.TestCase):
+    def test_requested_phenotypes_retain_order_ids_and_shared_classes(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'labels.tsv'
+            path.write_text('IID\tancestry\n0001\tGBR\n0002\tYRI\n0003\tGBR\n')
+            result = load_phenotype(path, encode=True, classes=['GBR', 'YRI'], keep_iids=['0002', '0001'])
+            numpy.testing.assert_array_equal(result, [1, 0])
+            with self.assertRaisesRegex(ValueError, 'missing from the phenotype'):
+                load_phenotype(path, encode=True, keep_iids=['missing'])
+
+    def test_missing_phenotypes_fail_before_vocabulary_encoding(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'labels.tsv'
+            path.write_text('IID\tancestry\na\tGBR\nb\t\n')
+            for classes in (None, ['GBR', 'YRI']):
+                with self.subTest(classes=classes), self.assertRaisesRegex(ValueError, 'Missing phenotype'):
+                    load_phenotype(path, encode=True, classes=classes)
+
+    def test_missing_duplicate_and_empty_iids_fail(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'table.tsv'
+            for body in ('ancestry\nGBR\n', 'IID\tancestry\na\tGBR\na\tYRI\n',
+                         'IID\tancestry\n\tGBR\n', 'IID\tancestry\n'):
+                path.write_text(body)
+                with self.subTest(body=body), self.assertRaisesRegex(ValueError, 'IID'):
+                    load_phenotype(path, encode=True)
+
+    def test_pca_requires_exact_iid_membership_even_with_equal_counts(self):
+        with tempfile.TemporaryDirectory() as root:
+            scores, labels = Path(root) / 'scores.tsv', Path(root) / 'labels.tsv'
+            scores.write_text('#IID\tPC1_AVG\na\t1\nb\t2\n')
+            for body in ('IID\tancestry\na\tGBR\nc\tYRI\n', 'IID\tancestry\na\tGBR\n',
+                         'IID\tancestry\na\tGBR\nb\tYRI\nc\tGBR\n'):
+                labels.write_text(body)
+                with self.subTest(body=body), self.assertRaisesRegex(ValueError, 'IID mismatch'):
+                    load_plink_pcs(scores, labels)
+
+    def test_scores_reject_duplicate_ids_and_nonfinite_or_absent_features(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'scores.tsv'
+            for body in ('#IID\tPC1_AVG\na\t1\na\t2\n', '#IID\tPC1_AVG\na\tNaN\n',
+                         '#IID\tPC1_AVG\na\tinf\n', '#IID\tALLELE_CT\na\t2\n'):
+                path.write_text(body)
+                with self.subTest(body=body), self.assertRaises(ValueError):
+                    load_plink_pcs(path)
+
+    def test_local_loader_aligns_every_partition_by_phenotype_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(Path(root), 1))
+            for part in ('train', 'val', 'test'):
+                cache.phenotype_path(0, part).write_text('IID\tancestry\n0001\tYRI\n0002\tGBR\n')
+                cache.pca_path(0, part, 'sscore').write_text(
+                    '#FID\tIID\tPC1_AVG\tPC2_AVG\nf\t0002\t2\t20\nf\t0001\t1\t10\n')
+            x, y = LocalDataLoader().load(cache, 0)
+            for part in ('train', 'val', 'test'):
+                numpy.testing.assert_array_equal(getattr(x, part), [[1, 10], [2, 20]])
+                numpy.testing.assert_array_equal(getattr(y, part), [1, 0])
+
+
+if __name__ == '__main__':
+    unittest.main()
