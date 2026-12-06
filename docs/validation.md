@@ -7,6 +7,8 @@ Subsequent documentation changes do not change executable code.
 
 **Result: PASS** for installed global and federated ancestry workflows on synthetic data.
 
+Subsequent pipeline checks are recorded in the [PR #4 validation](#pipeline-edge-case-validation-pr-4).
+
 ## Environment
 
 | Component | Recorded environment |
@@ -98,3 +100,28 @@ A standard Linux lockfile installation can include CUDA libraries even for CPU e
 - The trials establish execution, protocol and file compatibility. They do not benchmark ancestry accuracy or reproduce the paper's scientific results.
 - Federation was tested on one Linux host over real loopback RPCs. Multi-host/SSH deployment, untrusted participants, native peer authentication, differential privacy and secure aggregation were not validated. See the [transport assumptions](federated.md#ports-transport-and-failure-handling).
 - GPU execution, other Python versions, a full Windows runtime and large-cohort memory/performance requirements were not validated. macOS source/test checks do not establish bundled-binary compatibility there.
+
+## Pipeline edge-case validation (PR #4)
+
+Validation date: 2026-12-07 Asia/Yerevan / 2026-12-06 UTC. Runtime revision: [`927659f5d78fed284d9b047fa7cd83bfa9f3045a`](https://github.com/genxnetwork/flan/commit/927659f5d78fed284d9b047fa7cd83bfa9f3045a).
+
+Python/model/RPC processes ran on macOS 27.2.1 arm64 with Python 3.10.22, PyTorch 2.0.0, Lightning 2.0.2 and Flower 1.4.0. The unchanged bundled Linux x86-64 PLINK binary ran in a networkless Ubuntu container through a local executable wrapper, with only the checkout and trial directory mounted. This is a mixed-host source-runtime check, distinct from the installed-wheel Linux baseline above. Native `pip check` reports unsupported platform tags for the legacy torch/grpcio wheels: their WHEEL metadata declares x86-64 while the installed binaries are arm64/universal2. Reinstalling the cached arm64/universal2 wheels preserves this upstream metadata discrepancy. The execution checks below passed; a clean native dependency-platform check is not claimed.
+
+| Check | Observed result |
+| --- | --- |
+| Regression suite | 60 passed, including IID membership/order, missing labels before encoding, duplicate/empty IDs, invalid scores and legacy import targets |
+| Global edge-case trial | All 10 CLI processes passed with 128 samples, 512 variants, one fold, two PCs and one CPU epoch |
+| Missing IDs at the same position | Unique chromosome/position/REF/ALT IDs generated; an existing named ID retained |
+| Fixed reference variants retained through QC | Both excluded from the training PCA variant list; projection used training frequencies and variants |
+| Single/concurrent predictions | Correct six-/one-sample reports, exact IDs including `0001`, private cache permissions and workspace cleanup |
+| Federated regression | Real server/two-client P-STACK preparation, two FedAvg rounds and local predictions passed; final models/reference metadata matched |
+| Packaging | Wheel includes the lazy `deep_ancestry` compatibility namespace; import/help work without training dependencies in a separate environment |
+
+Run the global case from the checkout with a compatible PLINK executable:
+
+```bash
+poetry run python scripts/smoke_test.py --missing-variant-ids --monomorphic-variants \
+  --output-dir "$(mktemp -d)/pipeline edge cases"
+```
+
+`--monomorphic-variants` sets initial QC to `--maf 0` for this fixture; training PCA still excludes fixed variants with `--mac 1`. It does not apply target-cohort allele-count filtering during projection. The scripts write per-command logs and checked `summary.json` outputs outside the repository. These trials retain the scientific and deployment limits stated above.

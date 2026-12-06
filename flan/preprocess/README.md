@@ -28,6 +28,8 @@ This illustrates the schema, not a sufficiently large training dataset. Supporte
 
 The global workflow holds an exclusive cache lock for the complete preparation and publishes readiness only when all stages finish. A failed preparation must be rerun before fitting. See [cache lifecycle](../utils/README.md).
 
+QC assigns missing variant IDs using `@:#:$r:$a` (chromosome, position, REF and ALT), preserving existing IDs. Distinct alleles at the same position therefore receive different IDs. This follows the [PLINK variant-ID template](https://www.cog-genomics.org/plink/2.0/data#set_all_var_ids); identical records are not deduplicated by renaming.
+
 ## Source integrity
 
 Each completed raw source has a source/SHA-256 manifest. Reuse requires the bytes and source identity to match it; legacy unverified or changed cached sources are fetched again. Lengthless remote responses require an expected SHA-256 digest from the caller. A structurally valid panel alone cannot prove that a remote server sent every intended sample.

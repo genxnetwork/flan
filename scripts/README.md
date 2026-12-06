@@ -35,6 +35,10 @@ Production preparation, PLINK QC/PCA, model training/checkpoint loading and pred
 
 A final `PASS` requires every assertion to succeed. These synthetic results test execution and file contracts; they do not measure ancestry accuracy. The [validation report](../docs/validation.md) records the actual environment and limits of the latest trial.
 
+Add `--missing-variant-ids` to exercise missing IDs, including distinct alleles at the same position. This variant of the trial also checks unique allele-qualified IDs and preservation of an existing named variant before fitting and prediction.
+
+Add `--monomorphic-variants` to retain two fixed reference variants through initial QC (`--maf 0`) and verify that training PCA excludes them. Both options can be combined; inference still uses training frequencies and includes the single-sample case.
+
 ## Federated trial
 
 `federated_smoke_test.py` runs a real loopback server and two separate client processes through local reference ingestion, variant intersection, frequency aggregation, shared PCA, FedAvg and local prediction:

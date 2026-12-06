@@ -20,6 +20,8 @@ The installed console entry points live in `flan.cli`. Configuration and the bun
 
 `flan.__init__` exposes an explicit lazy API through `__all__`. Importing the CLI or printing help does not load training dependencies. Accessing a public workflow class imports its implementation on demand. Configuration `_target_` values name the relevant classes directly or use these public exports.
 
+The installed `deep_ancestry` compatibility package forwards public root names lazily, so older targets such as `deep_ancestry.GlobalArgs` resolve to the canonical FLAN class. New configurations should use `flan`; the compatibility package does not alias submodules.
+
 ## Python workflow contract
 
 Build `GlobalArgs` from the [packaged configuration](configs/README.md) or the corresponding dataclasses, then construct `GlobalAncestry(args)`.
