@@ -57,7 +57,7 @@ def plink2():
                 "The bundled PLINK 2 requires Linux x86-64. "
                 "Set FLAN_PLINK2 to a PLINK 2 executable for your platform."
             )
-        binary = str(Path(__file__).resolve().parents[1] / "flan/bin/linux/plink2")
+        binary = str(Path(__file__).resolve().parent / "bin/linux/plink2")
     try:
         result = subprocess.run([binary, *sys.argv[1:]], check=False)
     except OSError as error:
