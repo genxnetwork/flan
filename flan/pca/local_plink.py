@@ -26,6 +26,7 @@ class PCA:
         for fold in trange(cache.num_folds, desc='PCA on fold', unit='fold'):
             run_plink(args_list=['--pca', 'allele-wts', str(self.args.n_components), '--write-snplist'],
                       args_dict={'--pfile': str(cache.pfile_path(fold, 'train')),
+                                 '--mac': '1',
                                  '--freq': 'counts', 
                                  '--out': cache.pfile_path(fold, 'train')})
     
@@ -36,6 +37,7 @@ class PCA:
                                      '2', '5', 
                                      'header-read', 'no-mean-imputation', 'variance-standardize'],
                           args_dict={'--pfile': str(cache.pfile_path(fold, part)),
+                                     '--extract': str(cache.pfile_path(fold, 'train')) + '.snplist',
                                      '--read-freq': str(cache.pca_path(fold, 'train', 'counts')),
                                      '--score-col-nums': f'6-{6+self.args.n_components - 1}',
                                      '--out': cache.pfile_path(fold, part)})
@@ -47,6 +49,7 @@ class PCA:
                             '2', '5', 
                             'header-read', 'no-mean-imputation', 'variance-standardize'],
                  args_dict={'--pfile': str(cache.pfile_path(part='pred')),
+                            '--extract': str(cache.pfile_path(0, 'train')) + '.snplist',
                             '--read-freq': str(cache.pca_path(0, 'train', 'counts')),
                             '--score-col-nums': f'6-{6+self.args.n_components - 1}',
                             '--out': cache.pfile_path(part='pred')})
