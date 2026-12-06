@@ -1,0 +1,80 @@
+# Runtime validation
+
+Validated on 2026-12-07 (Asia/Yerevan).
+
+Runtime revision: [`a0e73187ab2a5145de60ab28660c95087e25f9df`](https://github.com/genxnetwork/flan/commit/a0e73187ab2a5145de60ab28660c95087e25f9df).
+The subsequent README and report changes do not change executable code.
+
+**Result: PASS** for the installed global ancestry workflow on synthetic data.
+
+## Environment
+
+| Component | Recorded environment |
+| --- | --- |
+| End-to-end operating system | Ubuntu 22.04.5 LTS, Linux x86-64, Docker |
+| Container resources | 2 CPUs, 4 GiB memory limit |
+| Python | 3.10.12 |
+| PyTorch | 2.0.0+cpu |
+| PyTorch Lightning | 2.0.2 |
+| Hydra / OmegaConf | 1.3.2 / 2.3.0 |
+| PLINK 2 | Bundled v2.00a4LM, 64-bit Intel, 26 Apr 2023 |
+| Source-install check | macOS arm64, Python 3.10.22, Poetry 2.5.2 |
+| Wheel build backend | poetry-core 2.5.0 |
+
+The Linux runtime used the versions exported from `poetry.lock`, with the official PyTorch 2.0.0 CPU wheel in place of the CUDA build; CUDA-only dependencies were omitted. No dependency versions in the repository lockfile were changed. The final Linux regression and end-to-end checks ran with the container network disconnected.
+
+## Checks and results
+
+| Check | Result |
+| --- | --- |
+| `poetry check` | PASS; legacy Poetry metadata produces deprecation warnings |
+| Source installation with the committed lockfile and Python 3.10 | PASS |
+| Build and install a wheel outside the source checkout | PASS |
+| Wheel includes CLI, YAML configuration and bundled PLINK 2 | PASS |
+| `flan --help` and `plink2 --version` in a separate environment without training dependencies | PASS |
+| `pip check` in the Linux runtime | PASS |
+| Instantiate the global, server and client default configurations | PASS |
+| Regression tests | 11 passed |
+| Complete synthetic `prepare → fit → predict` workflow | PASS; all 8 subprocesses exited with status 0 |
+| README citation and BibTeX metadata | Matched the publisher's article and BibTeX export |
+
+The regression suite covers CLI import without training dependencies, argument errors, missing prediction input without creating a cache, default configuration loading, shared fold-count overrides, consistent label encoding, PC column selection with family IDs, single-sample/constant-component scaling, complete validation/test batches, and separate training/validation metric accumulation.
+
+## Synthetic workflow
+
+The [smoke-test script](../scripts/smoke_test.py) generates 128 synthetic reference samples, 512 biallelic variants and a two-population panel with balanced `GBR` and `YRI` labels. It invokes the installed console commands from a separate output directory whose path contains a space. Production preparation, QC, PCA, training, checkpoint loading and prediction code are used; no workflow stage is mocked.
+
+| Stage | Observed result |
+| --- | --- |
+| CLI help and configuration validation | Successful; configuration validation does not start preparation |
+| Reference preparation | Local VCF/panel ingestion, variant/sample QC, stratified splitting and PCA completed |
+| Prepared fold | 94 training, 12 validation and 12 test samples; 2 PCs |
+| Training | 1 CPU epoch, batch size 4; `best_model.ckpt` written |
+| Prediction with uncompressed `.pvar` | 6 report rows; sample IDs preserved; all labels belong to the training vocabulary |
+| Prediction with compressed `.pvar.zst` | 1 report row; sample ID preserved; label belongs to the training vocabulary |
+| Prediction outputs | `predictions.tsv` in each requested report directory |
+
+The script writes per-command logs and `summary.json`, including exit codes, output row counts, sample-ID checks and checkpoint presence, into its output directory. The output directory must be empty so an earlier reference cache cannot affect a new run.
+
+## Reproduce
+
+From a source checkout on Linux x86-64 with Python 3.10 and Poetry:
+
+```bash
+poetry env use python3.10
+poetry install
+poetry check
+poetry build --format wheel
+poetry run python -m unittest discover -s tests -v
+poetry run python scripts/smoke_test.py --output-dir /absolute/path/to/empty-output-directory
+```
+
+A standard Linux `poetry install` may install CUDA libraries from the lockfile even when the smoke test selects CPU execution. The recorded CPU-only environment is identified explicitly above.
+
+## Validation limits
+
+- The full 1000 Genomes VCF was not downloaded or used for training. Its HTTPS endpoint was reachable and reported a 782,884,333-byte VCF; the reference population panel header was inspected.
+- The end-to-end trial used one fold and one epoch. The default five-fold, 1,024-epoch training run was not executed.
+- Federated server/client configurations were instantiated; a networked federated preparation or training session was not run. Federated `fit` and `predict` are not implemented by the current CLI.
+- The trial establishes executable workflow and file-format compatibility. It does not benchmark ancestry accuracy or reproduce the paper's scientific results.
+- Other Python versions, operating systems, GPU execution and large-cohort resource requirements were not validated by the Linux end-to-end run.
