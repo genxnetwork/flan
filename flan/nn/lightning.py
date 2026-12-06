@@ -69,13 +69,13 @@ class DataModule(LightningDataModule):
 
     def val_dataloader(self) -> DataLoader:
         loader = DataLoader(
-                self.val_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=self.drop_last
+                self.val_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=False
         )
         return loader
 
     def test_dataloader(self) -> DataLoader:
         loader = DataLoader(
-            self.test_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=self.drop_last
+            self.test_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=False
         )
         return loader
 

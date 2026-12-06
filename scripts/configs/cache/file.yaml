@@ -1,1 +1,3 @@
 _target_: flan.utils.cache.CacheArgs
+path: ${oc.env:HOME}/.cache/flan
+num_folds: 5

@@ -1,4 +1,4 @@
-_target_: deep_ancestry.GlobalArgs
+_target_: flan.glbl.GlobalArgs
 defaults:
   - cache: file
   - pca: global
@@ -8,3 +8,8 @@ defaults:
   - train: global
   - predict: file
   - _self_
+
+scheduler:
+  _target_: flan.nn.models.SchedulerArgs
+  gamma: 0.9999
+  epochs_in_round: 1024
