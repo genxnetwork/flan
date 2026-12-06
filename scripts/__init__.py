@@ -1,96 +1,65 @@
-from flan import GlobalAncestry, GlobalArgs, NodeAncestry, NodeAncestryArgs, AncestryServer, ServerAncestryArgs
-from flan.bin import linux
+"""Console entry points for ancestry workflows and PLINK 2."""
+import argparse
+import os
+from pathlib import Path
+import platform
 import subprocess
 import sys
-import os
-import logging
-import hydra
-from hydra.utils import instantiate
 
 
 def flan():
-    if len(sys.argv) < 2:
-        raise ValueError(f'Please use one of global, server, client working modes')
-    
-    mode = sys.argv[1]
-    if mode == 'global':
-        global_ancestry()
-    elif mode == 'server':
-        server_ancestry()
-    elif mode == 'client':  
-        node_ancestry()
-    else:
-        raise ValueError(f'Please use one of global, server, client working modes and not {mode}')
-    
+    parser = argparse.ArgumentParser(
+        description="Prepare, train and predict genetic ancestry.",
+        epilog="Configuration overrides use Hydra key=value syntax, without --.",
+    )
+    parser.add_argument("mode", choices=("global", "server", "client"))
+    parser.add_argument("command", choices=("prepare", "fit", "predict"))
+    parser.add_argument(
+        "--check-config", action="store_true",
+        help="instantiate and print the configuration without running the workflow",
+    )
+    parser.add_argument("overrides", nargs="*", metavar="key=value")
+    options, remaining = parser.parse_known_args()
+    overrides = options.overrides + remaining
+    if any(override.startswith("--") for override in overrides):
+        parser.error("configuration overrides must use key=value, without --")
+    if options.mode != "global" and options.command != "prepare":
+        parser.error(f"{options.mode} mode currently supports only prepare")
 
-def global_ancestry():
-    print('current working directory is ', os.getcwd())
-    hydra.initialize(version_base='1.3', config_path = 'configs')
-    
-    if len(sys.argv) < 3:
-        raise ValueError(f'Please use one of prepare,fit,predict commands')    
-    cmd = sys.argv[2]
-    print(sys.argv[3:])
-    conf = hydra.compose('config.yaml', sys.argv[3:])
-    args = instantiate(conf)
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
-    ga = GlobalAncestry(args)
-    if cmd == 'prepare':
-        ga.prepare()
-    elif cmd == 'fit':
-        ga.fit()
-    elif cmd == 'predict':
-        ga.prepare_for_prediction()
-        ga.predict()
-    else:
-        raise ValueError(f'Please use one of prepare,fit,predict commands')
-    
-    
-def node_ancestry():
-    hydra.initialize(version_base='1.3', config_path = 'configs')
-    
-    if len(sys.argv) < 3:
-        raise ValueError(f'Please use one of prepare,fit,predict commands')    
-    cmd = sys.argv[2]
-    print(sys.argv[3:])
-    conf = hydra.compose('node.yaml', sys.argv[3:])
-    args = instantiate(conf)
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
-    ga = NodeAncestry(args)
-    if cmd == 'prepare':
-        ga.prepare()
-    else:
-        raise ValueError(f'Please use one of prepare commands')
-    
-    
-def server_ancestry():
-    hydra.initialize(version_base='1.3', config_path = 'configs')
-    
-    if len(sys.argv) < 3:
-        raise ValueError(f'Please use one of prepare,fit,predict commands')    
-    cmd = sys.argv[2]
-    print(sys.argv[3:])
-    
-    conf = hydra.compose('server.yaml', sys.argv[3:])
-    args = instantiate(conf)
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
-    ga = AncestryServer(args)
-    if cmd == 'prepare':
-        ga.prepare()
-    else:
-        raise ValueError(f'Please use one of prepare commands')    
-    
-    
+    import hydra
+    from hydra.utils import instantiate
+    from omegaconf import OmegaConf
+
+    config_name = {"global": "config", "server": "server", "client": "node"}[options.mode]
+    with hydra.initialize(version_base="1.3", config_path="configs"):
+        config = hydra.compose(config_name=config_name, overrides=overrides)
+        args = instantiate(config)
+        if options.check_config:
+            print(OmegaConf.to_yaml(config, resolve=True))
+            return
+
+    from flan import GlobalAncestry, NodeAncestry, AncestryServer
+
+    if options.command == "predict" and not args.predict.pfile:
+        parser.error("prediction requires predict.pfile=/path/to/PLINK_prefix")
+    workflow = {"global": GlobalAncestry, "client": NodeAncestry, "server": AncestryServer}[options.mode](args)
+    if options.command == "predict":
+        workflow.prepare_for_prediction()
+    getattr(workflow, options.command)()
+
+
 def plink2():
-    path = linux.__path__[0]
-    command = path + "/plink2"
-
-    result = subprocess.run([command] + sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    print(result.stderr.decode('utf-8'))
-    print(result.stdout.decode('utf-8'))
-
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.decode('utf-8'))
-    
-    
-    
+    """Run the bundled Linux x86-64 binary, or an explicitly selected PLINK 2."""
+    binary = os.environ.get("FLAN_PLINK2")
+    if not binary:
+        if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
+            raise SystemExit(
+                "The bundled PLINK 2 requires Linux x86-64. "
+                "Set FLAN_PLINK2 to a PLINK 2 executable for your platform."
+            )
+        binary = str(Path(__file__).resolve().parents[1] / "flan/bin/linux/plink2")
+    try:
+        result = subprocess.run([binary, *sys.argv[1:]], check=False)
+    except OSError as error:
+        raise SystemExit(f"Cannot run PLINK 2 at {binary}: {error}") from error
+    raise SystemExit(result.returncode)

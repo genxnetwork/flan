@@ -1,2 +1,2 @@
-_target_: deep_ancestry.pca.PCAArgs
+_target_: flan.pca.PCAArgs
 n_components: 10

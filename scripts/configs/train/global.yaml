@@ -1,2 +1,3 @@
-_target_: deep_ancestry.TrainArgs
+_target_: flan.glbl.TrainArgs
 batch_size: 16
+accelerator: auto

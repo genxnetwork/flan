@@ -30,16 +30,18 @@ class FoldSplitter:
             random_state (int): Fixed random_state for train_test_split sklearn function
         """
         ids = pandas.read_table(cache.ids_path()).rename(columns={'#IID': 'IID'}).filter(['FID', 'IID'])
+        if y is not None:
+            y = y.reindex(pandas.Index(ids['IID']))
         indices = numpy.arange(ids.shape[0])
         if self.args.num_folds == 1:
             train_indices, val_test_indices = train_test_split(indices,
                                                           train_size=0.8,
                                                           random_state=random_state,
-                                                          stratify=None if y is None else y.iloc[train_val_indices])
+                                                          stratify=None if y is None else y)
             val_indices, test_indices = train_test_split(val_test_indices,
                                                           train_size=0.5,
                                                           random_state=random_state,
-                                                          stratify=None if y is None else y.iloc[train_val_indices])
+                                                          stratify=None if y is None else y.iloc[val_test_indices])
 
             for part_indices, part in zip([train_indices, val_indices, test_indices], ['train', 'val', 'test']):
                 out_path = cache.ids_path(0, part)
@@ -78,7 +80,7 @@ class FoldSplitter:
             )
     
     def _split_phenotypes(self, cache: FileCache) -> None:
-        phenotype = pandas.read_table(cache.phenotype_path(), names=['IID', 'ancestry', 'in_phase3'])
+        phenotype = pandas.read_table(cache.phenotype_path())
         for fold_index, part in product(range(cache.num_folds), ['train', 'val', 'test']):
             
             ids = pandas.read_table(cache.ids_path(fold_index, part))
@@ -90,7 +92,7 @@ class FoldSplitter:
     
     def fit_transform(self, cache: FileCache) -> None:
         
-        self._split_ids(cache)
+        phenotype = pandas.read_table(cache.phenotype_path()).set_index('IID')['ancestry']
+        self._split_ids(cache, y=phenotype)
         self._split_genotypes(cache)
         self._split_phenotypes(cache)
-        

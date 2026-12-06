@@ -5,7 +5,7 @@ import sys
 from torch.nn.functional import cross_entropy
 import numpy
 import pandas
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
 from tqdm import trange
@@ -31,6 +31,7 @@ logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
 @dataclass
 class TrainArgs:
     batch_size: int
+    accelerator: str = 'auto'
     
 
 @dataclass 
@@ -48,9 +49,9 @@ class GlobalArgs:
     pca: PCAArgs
     train: TrainArgs
     predict: PredArgs
-    model: ModelArgs = ModelArgs()
-    optimizer: OptimizerArgs = OptimizerArgs()
-    scheduler: SchedulerArgs = SchedulerArgs()
+    model: ModelArgs = field(default_factory=ModelArgs)
+    optimizer: OptimizerArgs = field(default_factory=OptimizerArgs)
+    scheduler: SchedulerArgs = field(default_factory=SchedulerArgs)
 
 
 class GlobalAncestry:
@@ -112,20 +113,25 @@ class GlobalAncestry:
         for part, stds in zip(['train', 'val', 'test'], [train_stds, val_stds, test_stds]):
             print(f'{part} stds: {numpy.array2string(stds, precision=3, floatmode="fixed")}')
 
-        x.val = x.val * (train_stds / val_stds)
-        x.test = x.test * (train_stds / test_stds)
+        x.val = self._rescale_components(x.val, train_stds)
+        x.test = self._rescale_components(x.test, train_stds)
         for part, matrix in zip(['train', 'val', 'test'], [x.train, x.val, x.test]):
             print(f'{part} normalized stds: {numpy.array2string(matrix.std(axis=0), precision=3, floatmode="fixed")}')
 
         self._plot_target_distribution(y, fold)
         return x, y
+
+    @staticmethod
+    def _rescale_components(values: numpy.ndarray, reference_stds: numpy.ndarray) -> numpy.ndarray:
+        stds = values.std(axis=0)
+        scale = numpy.divide(reference_stds, stds, out=numpy.ones_like(reference_stds), where=stds > 0)
+        return values * scale
     
     def _load_data_for_prediction(self, fold: int) -> numpy.ndarray:
         x, y = self._load_data(fold)
         train_stds = x.train.std(axis=0)
         x_pred, target_names = self.data_loader.load_for_prediction(self.cache)
-        pred_stds = x_pred.std(axis=0)
-        x_pred = x_pred * (train_stds / pred_stds)
+        x_pred = self._rescale_components(x_pred, train_stds)
         return x_pred, target_names
     
     def _create_model(self, nclass: int, nfeat: int) -> BaseNet:
@@ -158,7 +164,7 @@ class GlobalAncestry:
             
             model = self._create_model(num_classes, x.train.shape[1])
             model_checkpoint = ModelCheckpoint(self.cache.checkpoint_path(fold), filename='{epoch}-{val_loss:.2f}', save_top_k=1, monitor='val_loss')
-            trainer = Trainer(max_epochs=self.args.scheduler.epochs_in_round, log_every_n_steps=20, callbacks=[model_checkpoint])
+            trainer = Trainer(max_epochs=self.args.scheduler.epochs_in_round, accelerator=self.args.train.accelerator, log_every_n_steps=20, callbacks=[model_checkpoint])
             trainer.fit(model, datamodule=data_module)
             
             shutil.copy(model_checkpoint.best_model_path, self.cache.best_model_path(fold))
@@ -169,12 +175,23 @@ class GlobalAncestry:
                 
         print(f'Preparing data for global ancestry inference')
         
+        prefix = str(self.args.predict.pfile)
+        for ext in ['.pgen', '.psam']:
+            if not Path(prefix + ext).is_file():
+                raise FileNotFoundError(f'Missing prediction input: {prefix + ext}')
+        if not any(Path(prefix + ext).is_file() for ext in ['.pvar', '.pvar.zst']):
+            raise FileNotFoundError(f'Missing prediction variants: {prefix}.pvar or {prefix}.pvar.zst')
         for ext in ['.pgen', '.pvar', '.psam', '.pvar.zst']:
-            if os.path.exists(self.args.predict.pfile + ext):
-                shutil.copy(self.args.predict.pfile + ext, str(self.cache.pfile_path(part='pred')) + ext)
+            source = Path(prefix + ext)
+            destination = Path(str(self.cache.pfile_path(part='pred')) + ext)
+            if source.is_file():
+                if source.resolve() != destination.resolve():
+                    shutil.copy(source, destination)
+            elif destination.exists():
+                destination.unlink()
         
         
-        self.pred_variant_qc = QC({'--extract': str(self.cache.pfile_path(fold_index=0, part='train')) + '.pvar'})
+        self.pred_variant_qc = QC({'--extract': str(self.cache.pfile_path(fold_index=0, part='train')) + '.snplist'})
         self.pred_variant_qc.transform(self.cache.pfile_path(part='pred'), self.cache.pfile_path(part='pred'))
         
         # print(f'Running sample QC with {self.sample_qc.qc_config} config')
@@ -194,7 +211,7 @@ class GlobalAncestry:
         )
         x_pred, target_names = self._load_data_for_prediction(0)
         data_module = PredDataModule(x_pred, self.args.train.batch_size)
-        trainer = Trainer()
+        trainer = Trainer(accelerator=self.args.train.accelerator)
         preds = trainer.predict(model, datamodule=data_module)
         self.report(preds, target_names)
         
