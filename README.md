@@ -51,6 +51,8 @@ The workflow below uses a source checkout on Linux x86-64, where the bundled PLI
 
    The default source is the 1000 Genomes Affymetrix reference VCF and population panel. To use local reference data, override `source.link=/absolute/path/to/reference.vcf.gz` and `source.panel=/absolute/path/to/panel.tsv` together. The tab-separated panel must have `sample`/`pop` (or `IID`/`ancestry`) columns and supported 1000 Genomes population labels. Use a fresh `cache.path` when changing reference data; reuse that same cache for subsequent preparation, fitting and prediction.
 
+   The default cache is `Path.home() / '.cache' / 'flan'`, including when `HOME` is unset. On POSIX, cache directories are owner-only, existing cache permissions are tightened, and the CLI creates files with a private umask. Use a dedicated directory for `cache.path`; symbolic links inside an existing cache are rejected. Transfers use a 30-second socket timeout (`+source.timeout=60` overrides it) and publish completed files atomically.
+
 4. Prepare the reference data before fitting the global model:
 
    ```bash
@@ -60,6 +62,8 @@ The workflow below uses a source checkout on Linux x86-64, where the bundled PLI
 
    `prepare` obtains the reference data, performs quality control, creates stratified training/validation/test splits and computes PCA. `fit` uses these cached results; it does not prepare them automatically. The default VCF download alone is about 783 MB, before cached genotypes and per-fold outputs. Preparation and training can take substantial time and disk space.
 
+   Use `cache.num_folds=1` for an 80/10/10 split or at least three folds for cross-validation. Every population must be represented in every training, validation and test partition; undersized panels fail with population counts and a clear split error.
+
 5. Supply your own prediction data as a PLINK 2 file set: `sample.pgen`, `sample.pvar` (or `sample.pvar.zst`) and `sample.psam`. If your data is in VCF format, first convert it with PLINK 2:
 
    ```bash
@@ -68,6 +72,8 @@ The workflow below uses a source checkout on Linux x86-64, where the bundled PLI
    ```
 
    Replace the example paths with your own. `predict.pfile` is the shared file prefix without an extension, not a VCF filename. Predictions are written to `predictions.tsv` inside `predict.report_dir`. Reuse the same cache configuration as preparation and fitting, since prediction loads the trained model and PCA from that cache.
+
+   Concurrent predictions share the read-only reference/model cache and use separate temporary input/projection directories, removed when each CLI invocation finishes. Give simultaneous requests different report directories. Do not prepare or fit into a cache while predictions are using it.
 
 For a small offline trial using synthetic data and one CPU training epoch:
 
@@ -95,6 +101,8 @@ poetry run flan client prepare
 ```
 
 Configure these modes through `flan/configs/server.yaml` and `flan/configs/node.yaml` respectively. Federated `fit` and `predict` commands are not currently dispatched by the CLI.
+
+The experimental Flower transport has no built-in peer authentication in this implementation. Both QC and PCA servers therefore accept only loopback bind addresses; PCA honors the configured host. Run them on a host trusted by all local users, and connect remote peers only through separately authenticated, encrypted tunnels (for example SSH with controlled keys). Direct public or LAN listeners are rejected. A networked federated session is outside the recorded validation scope.
 
 ## Citation
 

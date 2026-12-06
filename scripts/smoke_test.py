@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 
 
 def write_vcf(path, sample_names, seed):
@@ -54,6 +56,7 @@ def main():
     env["PATH"] = str(binary_dir) + os.pathsep + env.get("PATH", "")
     results = {"python": platform.python_version(), "platform": platform.platform(),
                "training_samples": 128, "variants": 512, "epochs": 1, "checks": [], "outputs": {}}
+    results_lock = Lock()
 
     def execute(name, command):
         start = time.monotonic()
@@ -61,10 +64,11 @@ def main():
         with (root / f"{name}.log").open("w") as log:
             result = subprocess.run(command, cwd=root, env=env, stdout=log,
                                     stderr=subprocess.STDOUT, timeout=300, check=False)
-        results["checks"].append({"name": name, "command": command,
-                                  "exit_code": result.returncode,
-                                  "seconds": round(time.monotonic() - start, 2)})
-        (root / "summary.json").write_text(json.dumps(results, indent=2))
+        with results_lock:
+            results["checks"].append({"name": name, "command": command,
+                                      "exit_code": result.returncode,
+                                      "seconds": round(time.monotonic() - start, 2)})
+            (root / "summary.json").write_text(json.dumps(results, indent=2))
         if result.returncode:
             raise RuntimeError(f"{name} failed; see {root / (name + '.log')}")
 
@@ -81,6 +85,15 @@ def main():
     execute("check-config", [flan, "global", "prepare", "--check-config", *common])
     execute("prepare", [flan, "global", "prepare", *common])
     execute("fit", [flan, "global", "fit", *common])
+    def check_report(name, expected_rows, report_dir):
+        with (report_dir / "predictions.tsv").open() as report:
+            rows = list(csv.DictReader(report, delimiter="\t"))
+        assert len(rows) == expected_rows, (name, len(rows))
+        assert all(row["Ancestry"] in {"GBR", "YRI"} for row in rows), rows
+        expected_ids = [f"prediction_{i}" for i in range(6)] if name == "prediction" else ["single_prediction"]
+        assert [row.get("#IID", row.get("IID")) for row in rows] == expected_ids, rows
+        return {"rows": len(rows), "sample_ids_match": True, "labels_in_training_classes": True}
+
     for name, expected_rows in (("prediction", 6), ("single", 1)):
         prefix = root / name
         format_options = ["--make-pgen", "vzs"] if name == "single" else ["--make-pgen"]
@@ -91,14 +104,21 @@ def main():
         execute(f"predict-{name}", [flan, "global", "predict", *common,
                                      setting("predict.pfile", prefix),
                                      setting("predict.report_dir", report_dir)])
-        with (report_dir / "predictions.tsv").open() as report:
-            rows = list(csv.DictReader(report, delimiter="\t"))
-        assert len(rows) == expected_rows, (name, len(rows))
-        assert all(row["Ancestry"] in {"GBR", "YRI"} for row in rows), rows
-        expected_ids = [f"prediction_{i}" for i in range(6)] if name == "prediction" else ["single_prediction"]
-        assert [row.get("#IID", row.get("IID")) for row in rows] == expected_ids, rows
-        results["outputs"][name] = {"rows": len(rows), "sample_ids_match": True,
-                                     "labels_in_training_classes": True}
+        results["outputs"][name] = check_report(name, expected_rows, report_dir)
+
+    def concurrent_prediction(name):
+        execute(f"concurrent-{name}", [flan, "global", "predict", *common,
+                setting("predict.pfile", root / name), setting("predict.report_dir", root / f"concurrent-{name}")])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(concurrent_prediction, ("prediction", "single")))
+    for name, count in (("prediction", 6), ("single", 1)):
+        results["outputs"][f"concurrent-{name}"] = check_report(name, count, root / f"concurrent-{name}")
+    assert not list((root / 'cache').glob('prediction-*')), 'prediction workspaces must be cleaned up'
+    results['prediction_workspaces_removed'] = True
+    if os.name == 'posix':
+        assert all(path.stat().st_mode & 0o077 == 0 for path in (root / 'cache').rglob('*'))
+        results['cache_permissions_private'] = True
     assert (root / "cache/checkpoints/fold_0/best_model.ckpt").is_file()
     results["checkpoint_exists"] = True
     results["passed"] = True

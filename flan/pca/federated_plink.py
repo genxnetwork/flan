@@ -135,7 +135,7 @@ class FedPCAServer:
         af_strategy = AlleleFreqStrategy(str(freq_path))
         config = ServerConfig(num_rounds=1)
         start_server(
-                    server_address=f"[::]:{self.args.port}",
+                    server_address=self.args.listen_address(),
                     strategy=af_strategy,
                     config=config,
                     grpc_max_message_length=1536*1024*1024, # 1.5GB
@@ -143,7 +143,7 @@ class FedPCAServer:
         
         pca_strategy = FedPCAStrategy(self.args.strategy)
         start_server(
-                    server_address=f"[::]:{self.args.port}",
+                    server_address=self.args.listen_address(),
                     strategy=pca_strategy,
                     config=config,
                     grpc_max_message_length=1536*1024*1024, # 1.5GB

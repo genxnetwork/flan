@@ -6,6 +6,8 @@ import unittest
 import tempfile
 import os
 import json
+import io
+from unittest.mock import patch
 
 import numpy
 
@@ -14,6 +16,132 @@ from hydra.utils import instantiate
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_cache_is_private_and_tightens_existing_permissions(self):
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'cache'
+            path.mkdir(mode=0o755)
+            legacy = path / 'genotypes'
+            legacy.mkdir(mode=0o755)
+            data = legacy / 'old.pgen'
+            data.write_bytes(b'private data')
+            data.chmod(0o644)
+            cache = FileCache(CacheArgs(path=path, num_folds=1))
+            if os.name == 'posix':
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(data.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(all(p.stat().st_mode & 0o077 == 0 for p in path.rglob('*')))
+            self.assertEqual(cache.root, path)
+
+    def test_invalid_fold_counts_are_rejected(self):
+        from flan.utils.cache import CacheArgs
+        from flan.preprocess.sample_splitter import SplitArgs
+        for constructor in (CacheArgs, SplitArgs):
+            for count in (-1, 0, 2):
+                with self.subTest(constructor=constructor, count=count):
+                    with self.assertRaisesRegex(ValueError, 'num_folds must be 1.*at least 3'):
+                        constructor(num_folds=count)
+
+    def test_small_populations_fail_before_writing_splits(self):
+        import pandas
+        from flan.utils.cache import CacheArgs, FileCache
+        from flan.preprocess.sample_splitter import SplitArgs, FoldSplitter
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            ids = [f'sample_{i}' for i in range(40)]
+            pandas.DataFrame({'IID': ids}).to_csv(cache.ids_path(), sep='\t', index=False)
+            y = pandas.Series(['GBR'] * 39 + ['YRI'], index=ids)
+            with self.assertRaisesRegex(ValueError, "Cannot split.*population counts=.*YRI.*Provide more samples"):
+                FoldSplitter(SplitArgs(num_folds=1))._split_ids(cache, y)
+            self.assertFalse(cache.ids_path(0, 'train').exists())
+
+    def test_three_fold_splits_keep_every_population(self):
+        import pandas
+        from flan.utils.cache import CacheArgs, FileCache
+        from flan.preprocess.sample_splitter import SplitArgs, FoldSplitter
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=3))
+            ids = [f'sample_{i}' for i in range(120)]
+            pandas.DataFrame({'IID': ids}).to_csv(cache.ids_path(), sep='\t', index=False)
+            y = pandas.Series(['GBR', 'YRI'] * 60, index=ids)
+            FoldSplitter(SplitArgs(num_folds=3))._split_ids(cache, y)
+            for fold in range(3):
+                partitions = [set(pandas.read_table(cache.ids_path(fold, part))['IID'])
+                              for part in ('train', 'val', 'test')]
+                self.assertEqual(set.union(*partitions), set(ids))
+                self.assertFalse(partitions[0] & partitions[1] or partitions[0] & partitions[2] or partitions[1] & partitions[2])
+                for values in partitions:
+                    self.assertEqual(set(y.loc[list(values)]), {'GBR', 'YRI'})
+
+    def test_interrupted_local_copy_is_not_cached_and_can_be_retried(self):
+        from flan.preprocess.downloader import SourceArgs, TGDownloader
+        with tempfile.TemporaryDirectory() as root:
+            source, target = Path(root) / 'input.vcf', Path(root) / 'cached.vcf'
+            source.write_bytes(b'complete reference')
+            def interrupt(input_file, output_file):
+                output_file.write(input_file.read(3))
+                raise OSError('interrupted')
+            downloader = TGDownloader(SourceArgs())
+            with patch('flan.preprocess.downloader.shutil.copyfileobj', side_effect=interrupt):
+                with self.assertRaisesRegex(OSError, 'interrupted'):
+                    downloader._download_file(str(source), target)
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(root).glob('*.part')), [])
+            downloader._download_file(str(source), target)
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+
+    def test_remote_timeout_and_truncated_response_are_not_cached(self):
+        from flan.preprocess.downloader import SourceArgs, TGDownloader
+        downloader = TGDownloader(SourceArgs(timeout=0.1))
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / 'reference.vcf'
+            with patch('flan.preprocess.downloader.urlopen', side_effect=TimeoutError('stalled')) as fetch:
+                with self.assertRaisesRegex(TimeoutError, 'stalled'):
+                    downloader._download_file('https://example.invalid/reference', target)
+                fetch.assert_called_once_with('https://example.invalid/reference', timeout=0.1)
+            response = io.BytesIO(b'partial')
+            response.headers = {'Content-Length': '100'}
+            with patch('flan.preprocess.downloader.urlopen', return_value=response):
+                with self.assertRaisesRegex(OSError, 'Incomplete download'):
+                    downloader._download_file('https://example.invalid/reference', target)
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_windows_source_is_opened_as_a_local_file(self):
+        from flan.preprocess.downloader import SourceArgs, TGDownloader
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / 'reference.vcf'
+            with patch('flan.preprocess.downloader.Path.open', return_value=io.BytesIO(b'local data')) as opened:
+                with patch('flan.preprocess.downloader.urlopen') as fetch:
+                    TGDownloader(SourceArgs())._download_file(r'C:\data\reference.vcf', target)
+            opened.assert_called_once_with('rb')
+            fetch.assert_not_called()
+            self.assertEqual(target.read_bytes(), b'local data')
+
+    def test_default_configuration_does_not_require_home_environment(self):
+        environment = os.environ.copy()
+        environment.pop('HOME', None)
+        result = subprocess.run(
+            [str(Path(sys.executable).with_name('flan')), 'global', 'prepare', '--check-config'],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_federated_servers_bind_only_to_loopback(self):
+        from flan.fl_engine.utils import ServerArgs
+        from flan.pca.federated_plink import FedPCAServer
+        from flan.utils.cache import CacheArgs, FileCache
+        for host in ('0.0.0.0', '::', '192.168.1.2', 'public.example'):
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, 'loopback'):
+                ServerArgs(host, 7501, 'pstack', 1)
+        self.assertEqual(ServerArgs('::1', 7501, 'pstack', 1).listen_address(), '[::1]:7501')
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            with patch('flan.pca.federated_plink.start_server') as start:
+                FedPCAServer(ServerArgs('localhost', 7501, 'pstack', 1)).fit_transform(cache)
+            self.assertEqual(start.call_count, 2)
+            self.assertTrue(all(call.kwargs['server_address'] == '127.0.0.1:7501' for call in start.call_args_list))
+
     @unittest.skipIf(os.name == "nt", "the executable probe uses a POSIX shebang")
     def test_plink_preserves_literal_arguments_and_exit_status(self):
         with tempfile.TemporaryDirectory() as root:
