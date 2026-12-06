@@ -32,7 +32,8 @@ class FoldSplitter:
             y: y can be passed to trigger StratifiedKFold instead of KFold
             random_state (int): Fixed random_state for train_test_split sklearn function
         """
-        ids = pandas.read_table(cache.ids_path()).rename(columns={'#IID': 'IID'}).filter(['FID', 'IID'])
+        ids = pandas.read_table(cache.ids_path(), dtype={'#IID': str, 'IID': str, '#FID': str, 'FID': str}).rename(
+            columns={'#IID': 'IID', '#FID': 'FID'}).filter(['FID', 'IID'])
         if y is not None:
             y = y.reindex(pandas.Index(ids['IID']))
         counts = None if y is None else y.value_counts().to_dict()
@@ -96,10 +97,10 @@ class FoldSplitter:
             )
     
     def _split_phenotypes(self, cache: FileCache) -> None:
-        phenotype = pandas.read_table(cache.phenotype_path())
+        phenotype = pandas.read_table(cache.phenotype_path(), dtype={'IID': str})
         for fold_index, part in product(range(cache.num_folds), ['train', 'val', 'test']):
             
-            ids = pandas.read_table(cache.ids_path(fold_index, part))
+            ids = pandas.read_table(cache.ids_path(fold_index, part), dtype={'IID': str, 'FID': str})
             fold_phenotype = phenotype.merge(ids, how='inner', on='IID')[['IID', 'ancestry']]
             fold_phenotype.to_csv(
                 cache.phenotype_path(fold_index, part),
@@ -108,7 +109,7 @@ class FoldSplitter:
     
     def fit_transform(self, cache: FileCache) -> None:
         
-        phenotype = pandas.read_table(cache.phenotype_path()).set_index('IID')['ancestry']
+        phenotype = pandas.read_table(cache.phenotype_path(), dtype={'IID': str}).set_index('IID')['ancestry']
         self._split_ids(cache, y=phenotype)
         self._split_genotypes(cache)
         self._split_phenotypes(cache)

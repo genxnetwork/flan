@@ -49,11 +49,11 @@ def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False
 def load_plink_pcs(path, order_as_in_file=None):
     """ Loads PLINK's eigenvector matrix (e.g. to be used as X for TG). If @order_as_in_file is not None,
      reorder rows of the matrix to match (IID-wise) rows of the file """
-    df = pandas.read_csv(path, sep='\t').rename(columns={'#IID': 'IID'}).set_index('IID')
+    df = pandas.read_csv(path, sep='\t', dtype={'#IID': str, 'IID': str, '#FID': str, 'FID': str}).rename(columns={'#IID': 'IID'}).set_index('IID')
     df = df.filter(regex=r'^PC\d+_AVG$')
 
     if order_as_in_file is not None:
-        y = pandas.read_csv(order_as_in_file, sep='\t').set_index('IID')
+        y = pandas.read_csv(order_as_in_file, sep='\t', dtype={'IID': str}).set_index('IID')
         assert len(df) == len(y)
         df = df.reindex(y.index)
 
@@ -72,9 +72,9 @@ class LocalDataLoader:
         else:
             return phenotype
 
-    def load(self, cache: FileCache, fold: int) -> Tuple[X, Y]:
+    def load(self, cache: FileCache, fold: int, classes=None) -> Tuple[X, Y]:
 
-        classes = numpy.unique(pandas.read_table(cache.phenotype_path(fold, 'train')).iloc[:, -1])
+        classes = numpy.unique(pandas.read_table(cache.phenotype_path(fold, 'train')).iloc[:, -1]) if classes is None else classes
         y_train = self._load_phenotype(cache.phenotype_path(fold, 'train'), classes)
         y_val = self._load_phenotype(cache.phenotype_path(fold, 'val'), classes)
         y_test = self._load_phenotype(cache.phenotype_path(fold, 'test'), classes)

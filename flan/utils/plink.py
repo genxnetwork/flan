@@ -1,6 +1,7 @@
 from typing import List
 from collections.abc import Sequence
 import subprocess
+import sys
 
 
 def run_plink(args_list: List[str], args_dict: dict = None):
@@ -21,9 +22,7 @@ def run_plink(args_list: List[str], args_dict: dict = None):
             plink_args.extend(str(item) for item in values)
     print(f'Plink args: {plink_args}')
     plink = subprocess.run(plink_args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    print(plink.stdout.decode('utf-8'), end='', file=sys.stdout)
+    print(plink.stderr.decode('utf-8'), end='', file=sys.stderr)
     if plink.returncode != 0:
-        print(plink.stdout.decode('utf-8'))
         raise RuntimeError(plink.stderr.decode('utf-8'))
-    else:
-        print(plink.stdout.decode('utf-8'))
-        print(plink.stderr.decode('utf-8'))

@@ -130,6 +130,12 @@ class RuntimeTests(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        if os.name == 'posix':
+            with tempfile.TemporaryDirectory() as root:
+                code = "from unittest.mock import patch; from types import SimpleNamespace; from pathlib import Path; import sys; from flan.utils.cache import CacheArgs,FileCache; stub=SimpleNamespace(pw_dir=sys.argv[1]); context=patch('pwd.getpwuid',return_value=stub); context.start(); cache=FileCache(CacheArgs(num_folds=1)); assert cache.root == Path(sys.argv[1])/'.cache'/'deep_ancestry'; assert cache.root.is_dir()"
+                result = subprocess.run([sys.executable, '-c', code, root], env=environment,
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_federated_servers_bind_only_to_loopback(self):
         from flan.fl_engine.utils import ServerArgs
@@ -141,24 +147,33 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(ServerArgs('::1', 7501, 'pstack', 1).listen_address(), '[::1]:7501')
         with tempfile.TemporaryDirectory() as root:
             cache = FileCache(CacheArgs(path=root, num_folds=1))
-            with patch('flan.pca.federated_plink.start_server') as start:
+            import pandas
+            metadata = pandas.DataFrame({'#CHROM': ['1'], 'ID': ['rs1'], 'REF': ['A'], 'ALT': ['G']})
+            with patch('flan.pca.federated_plink.start_server') as start, patch('flan.pca.federated_plink._read_counts', return_value=metadata):
                 FedPCAServer(ServerArgs('localhost', 7501, 'pstack', 1)).fit_transform(cache)
             self.assertEqual(start.call_count, 2)
-            self.assertTrue(all(call.kwargs['server_address'] == '127.0.0.1:7501' for call in start.call_args_list))
+            self.assertEqual([call.kwargs['server_address'] for call in start.call_args_list],
+                             ['127.0.0.1:7501', '127.0.0.1:7502'])
 
     def test_package_root_exposes_federated_pca_server(self):
         from flan import FedPCAServer
         from flan.pca.federated_plink import FedPCAServer as implementation
         self.assertIs(FedPCAServer, implementation)
+        import flan
+        from flan.nn import lightning, loader
+        for name in ('X', 'Y', 'DataModule', 'PredDataModule'):
+            self.assertIs(getattr(flan, name), getattr(lightning, name))
+        self.assertIs(flan.LocalDataLoader, loader.LocalDataLoader)
 
     def test_successful_plink_stderr_is_visible(self):
-        from contextlib import redirect_stdout
+        from contextlib import redirect_stdout, redirect_stderr
         from flan.utils.plink import run_plink
         result = subprocess.CompletedProcess(['plink2'], 0, b'result', b'important warning')
-        output = io.StringIO()
-        with patch('flan.utils.plink.subprocess.run', return_value=result), redirect_stdout(output):
+        output, errors = io.StringIO(), io.StringIO()
+        with patch('flan.utils.plink.subprocess.run', return_value=result), redirect_stdout(output), redirect_stderr(errors):
             run_plink(['--version'])
-        self.assertIn('important warning', output.getvalue())
+        self.assertIn('result', output.getvalue())
+        self.assertIn('important warning', errors.getvalue())
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX permissions')
     def test_standalone_plink_creates_private_files(self):
@@ -208,7 +223,13 @@ class RuntimeTests(unittest.TestCase):
             cache = FileCache(CacheArgs(path=root, num_folds=1))
             workspace = PredictionWorkspace(cache.root)
             try:
-                FileCache(CacheArgs(path=root, num_folds=1))
+                original_chmod = Path.chmod
+                def finishing_reader(path, *args, **kwargs):
+                    if path == workspace.lease_path:
+                        raise FileNotFoundError('concurrent reader removed its lease')
+                    return original_chmod(path, *args, **kwargs)
+                with patch('flan.utils.cache.Path.chmod', new=finishing_reader):
+                    FileCache(CacheArgs(path=root, num_folds=1))
                 self.assertTrue(workspace.path.exists())
             finally:
                 workspace.close()
@@ -312,6 +333,108 @@ class RuntimeTests(unittest.TestCase):
                 finally:
                     workflow.close()
                 self.assertFalse(path.exists())
+
+    def test_reference_overrides_must_be_paired(self):
+        from flan.preprocess.downloader import SourceArgs, TGDownloader
+        for args in (SourceArgs(link='reference.vcf.gz'), SourceArgs(panel='panel.tsv')):
+            with self.assertRaisesRegex(ValueError, 'both source.link and source.panel'):
+                TGDownloader(args)
+
+    def test_vcf_validation_requires_samples_and_complete_records(self):
+        import gzip
+        from flan.preprocess.downloader import TGDownloader
+        header = '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT'
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'reference.vcf.gz'
+            for contents in (header+'\n', header+'\tsample1\tsample2\n1\t1\trs1\tA\tG\t.\tPASS\t.\tGT\t0/1\n'):
+                with gzip.open(path, 'wt') as output:
+                    output.write(contents)
+                with self.assertRaisesRegex(ValueError, 'sample columns|record/header'):
+                    TGDownloader._validate_vcf(path)
+
+    def test_panel_validation_rejects_duplicate_sample_ids(self):
+        from flan.preprocess.downloader import TGDownloader
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'panel.tsv'
+            path.write_text('sample\tpop\na\tGBR\na\tYRI\n')
+            with self.assertRaisesRegex(ValueError, 'Duplicate sample ID.*a'):
+                TGDownloader._validate_panel(path)
+
+    def test_unrelated_directory_is_rejected_without_permission_changes(self):
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'project'
+            path.mkdir(mode=0o755)
+            document = path / 'unrelated.txt'
+            document.write_text('preserve me')
+            document.chmod(0o644)
+            before = path.stat().st_mode
+            with self.assertRaisesRegex(ValueError, 'unrelated entries'):
+                FileCache(CacheArgs(path=path, num_folds=1))
+            self.assertEqual(path.stat().st_mode, before)
+            self.assertEqual(document.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(list(path.iterdir()), [document])
+
+    def test_failed_workspace_cleanup_remains_reclaimable(self):
+        from flan.utils.cache import CacheArgs, FileCache, PredictionWorkspace
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            workspace = PredictionWorkspace(cache.root)
+            with patch('flan.utils.cache.shutil.rmtree', side_effect=OSError('temporary failure')):
+                with self.assertRaisesRegex(OSError, 'temporary failure'):
+                    workspace.close()
+            self.assertTrue(workspace.lease_path.exists())
+            FileCache(CacheArgs(path=root, num_folds=1))
+            self.assertFalse(workspace.path.exists())
+            self.assertFalse(workspace.lease_path.exists())
+
+    def test_reference_split_preserves_numeric_sample_and_family_ids(self):
+        import pandas
+        from flan.utils.cache import CacheArgs, FileCache
+        from flan.preprocess.sample_splitter import SplitArgs, FoldSplitter
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            ids = [f'{index:03}' for index in range(40)]
+            pandas.DataFrame({'#FID': ['000']*40, 'IID': ids}).to_csv(cache.ids_path(), sep='\t', index=False)
+            y = pandas.Series(['GBR', 'YRI']*20, index=ids)
+            FoldSplitter(SplitArgs(1))._split_ids(cache, y)
+            parts = [pandas.read_table(cache.ids_path(0, part), dtype=str) for part in ('train', 'val', 'test')]
+            self.assertEqual(set(pandas.concat(parts)['IID']), set(ids))
+            self.assertTrue(all((part['FID'] == '000').all() for part in parts))
+
+    def test_prediction_report_preserves_numeric_sample_and_family_ids(self):
+        import csv
+        import torch
+        from types import SimpleNamespace
+        from flan import GlobalAncestry
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=Path(root)/'cache', num_folds=1))
+            Path(str(cache.pfile_path(part='pred'))+'.psam').write_text('#FID\tIID\tSEX\n000\t0007\t1\n')
+            report = Path(root)/'report'
+            workflow = GlobalAncestry.__new__(GlobalAncestry)
+            workflow.cache = cache
+            workflow.args = SimpleNamespace(predict=SimpleNamespace(report_dir=report))
+            workflow.report([torch.tensor([[0., 1.]])], numpy.asarray(['GBR','YRI']))
+            with (report/'predictions.tsv').open() as source:
+                rows = list(csv.DictReader(source, delimiter='\t'))
+            self.assertEqual((rows[0]['#FID'], rows[0]['IID'], rows[0]['Ancestry']), ('000','0007','YRI'))
+
+    def test_cache_workflow_role_rejects_cross_mode_artifacts(self):
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(path=root, num_folds=1))
+            cache.mark_prepared(2)
+            cache.mark_fitted(2)
+            cache.claim_role('client')
+            with self.assertRaisesRegex(ValueError, 'not prepared'):
+                cache.require_prepared(2)
+            cache.mark_prepared(2)
+            cache.mark_fitted(2)
+            cache.claim_role('client')
+            cache.require_fitted(2)
+            with self.assertRaisesRegex(ValueError, 'another workflow'):
+                cache.claim_role('global')
 
     @unittest.skipIf(os.name == "nt", "the executable probe uses a POSIX shebang")
     def test_plink_preserves_literal_arguments_and_exit_status(self):
@@ -433,13 +556,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("key=value", result.stderr)
 
-    def test_cli_rejects_unsupported_federated_training(self):
+    def test_cli_rejects_prediction_on_aggregation_server(self):
         result = subprocess.run(
-            [str(Path(sys.executable).with_name("flan")), "client", "fit"],
+            [str(Path(sys.executable).with_name("flan")), "server", "predict"],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 2)
-        self.assertIn("supports only prepare", result.stderr)
+        self.assertIn("prediction runs on a client", result.stderr)
 
 
 if __name__ == "__main__":

@@ -14,8 +14,10 @@ def flan():
         description="Prepare, train and predict genetic ancestry.",
         epilog="Configuration overrides use Hydra key=value syntax, without --.",
     )
-    parser.add_argument("mode", choices=("global", "server", "client"))
-    parser.add_argument("command", choices=("prepare", "fit", "predict"))
+    parser.add_argument("mode", choices=("global", "server", "client"),
+                        help="global reference workflow, aggregation server, or federated data client")
+    parser.add_argument("command", choices=("prepare", "fit", "predict"),
+                        help="prepare data, train, or infer; the aggregation server supports prepare/fit")
     parser.add_argument(
         "--check-config", action="store_true",
         help="instantiate and print the configuration without running the workflow",
@@ -25,8 +27,8 @@ def flan():
     overrides = options.overrides + remaining
     if any(override.startswith("--") for override in overrides):
         parser.error("configuration overrides must use key=value, without --")
-    if options.mode != "global" and options.command != "prepare":
-        parser.error(f"{options.mode} mode currently supports only prepare")
+    if options.mode == "server" and options.command == "predict":
+        parser.error("server mode supports prepare and fit; prediction runs on a client")
 
     import hydra
     from hydra.utils import instantiate
@@ -50,7 +52,7 @@ def flan():
             workflow.prepare_for_prediction()
         getattr(workflow, options.command)()
     finally:
-        if options.mode == "global":
+        if options.mode in ("global", "client"):
             workflow.close()
 
 

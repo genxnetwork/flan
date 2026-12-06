@@ -1,2 +1,3 @@
 _target_: flan.utils.cache.CacheArgs
 path: /data/flan/.cache/deep_ancestry/server
+num_folds: 1

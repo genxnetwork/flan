@@ -1,2 +1,4 @@
 _target_: flan.FedPCAClientArgs
-method: pstack
+method: ${federation.pca_method}
+n_components: ${federation.n_components}
+port: ${federation.pca_port}

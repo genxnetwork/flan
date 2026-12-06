@@ -42,6 +42,8 @@ TG_SUPERPOP_DICT = {'ACB': 'AFR', 'ASW': 'AFR', 'ESN': 'AFR', 'GWD': 'AFR', 'LWK
 
 class TGDownloader:
     def __init__(self, args: SourceArgs) -> None:
+        if bool(args.link) != bool(args.panel):
+            raise ValueError('Global reference overrides require both source.link and source.panel')
         self.args = args
         self.affymetrix_link = args.link or "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/supporting/hd_genotype_chip/ALL.wgs.nhgri_coriell_affy_6.20140825.genotypes_has_ped.vcf.gz"
         self.panel_link = args.panel or "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/supporting/hd_genotype_chip/affy_samples.20141118.panel"
@@ -58,13 +60,16 @@ class TGDownloader:
     def _validate_vcf(path):
         # Reading to EOF verifies the gzip trailer/CRC, including lengthless HTTP transfers.
         with gzip.open(path, 'rt') as source:
-            header = False
+            header = None
             variants = 0
             for line in source:
                 if line.startswith('#CHROM\t'):
-                    header = True
+                    header = line.rstrip('\n').split('\t')
+                    required = ['#CHROM', 'POS', 'ID', 'REF', 'ALT', 'QUAL', 'FILTER', 'INFO', 'FORMAT']
+                    if header[:9] != required or len(header) < 10 or len(set(header[9:])) != len(header[9:]):
+                        raise ValueError('Reference VCF requires a valid header and unique genotype sample columns')
                 elif not line.startswith('#'):
-                    if not header or len(line.rstrip('\n').split('\t')) < 9:
+                    if header is None or len(line.rstrip('\n').split('\t')) != len(header):
                         raise ValueError('Invalid reference VCF record/header')
                     variants += 1
             if not header or variants == 0:
@@ -79,11 +84,16 @@ class TGDownloader:
                 raise ValueError('Reference panel must contain sample/pop or IID/ancestry columns')
             required = ('sample', 'pop') if 'sample' in header else ('IID', 'ancestry')
             count = 0
+            seen = set()
             for row in rows:
                 if not row:
                     continue
                 if len(row) != len(header) or any(not row[header.index(column)] for column in required):
                     raise ValueError('Incomplete reference panel row')
+                sample_id = row[header.index(required[0])]
+                if sample_id in seen:
+                    raise ValueError(f'Duplicate sample ID in reference panel: {sample_id}')
+                seen.add(sample_id)
                 count += 1
             if count == 0:
                 raise ValueError('Reference panel must contain samples')

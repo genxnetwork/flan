@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 import uuid
+import re
 from contextlib import contextmanager
 from threading import local
 
@@ -64,11 +65,14 @@ class PredictionWorkspace:
             raise
 
     def close(self):
+        removed = False
         try:
             shutil.rmtree(self.path)
+            removed = True
         finally:
             self.lease.__exit__(None, None, None)
-            self.lease_path.unlink(missing_ok=True)
+            if removed:
+                self.lease_path.unlink(missing_ok=True)
 
 
 def validate_num_folds(num_folds: int) -> None:
@@ -99,6 +103,7 @@ class FileCache:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.root.is_symlink():
             raise ValueError('The cache root must not be a symbolic link')
+        self._check_root_entries()
         self._operations = local()
         with self.operation(exclusive=False):
             self._reclaim_workspaces()
@@ -115,7 +120,11 @@ class FileCache:
                     dirs[:] = [name for name in dirs if not name.startswith('prediction-')]
                     for name in dirs + files:
                         entry = Path(directory) / name
-                        entry.chmod(0o700 if entry.is_dir() else 0o600)
+                        try:
+                            entry.chmod(0o700 if entry.is_dir() else 0o600)
+                        except FileNotFoundError:
+                            # A concurrent reader may have just removed its lease.
+                            continue
             for subdir in ['ids', 'phenotypes', 'genotypes', 'plots', 'checkpoints']:
                 (self.root / subdir).mkdir(mode=0o700, exist_ok=True)
                 for fold in range(args.num_folds):
@@ -123,6 +132,48 @@ class FileCache:
 
         self.num_folds = args.num_folds
         self.prediction_root = None
+
+    def _check_root_entries(self):
+        owned = {'ids', 'phenotypes', 'genotypes', 'plots', 'checkpoints', '.DS_Store',
+                 '.operation.lock', '.prepared.json', '.fitted.json', '.federation.json', '.workflow.json',
+                 'affymetrix.vcf.gz', 'affymetrix.vcf.gz.tbi', 'affymetrix.vcf.gz.verified.json',
+                 'source.panel.tsv', 'source.panel.tsv.verified.json', 'keep.samples'}
+        unknown = []
+        for entry in self.root.iterdir():
+            name = entry.name
+            workspace = re.fullmatch(r'prediction-[0-9a-f]{32}|\.prediction-[0-9a-f]{32}\.lock', name)
+            temporary = name.endswith('.part') and any(name.startswith('.' + item) for item in owned)
+            if name not in owned and not workspace and not temporary:
+                unknown.append(name)
+        if unknown:
+            raise ValueError(f'Cache root contains unrelated entries {sorted(unknown)}; choose a dedicated empty or FLAN cache directory')
+
+    def claim_role(self, role):
+        """Keep local/global/federated artifacts from being interpreted as another workflow."""
+        if role not in ('global', 'client', 'server'):
+            raise ValueError('Unknown cache workflow role')
+        path = self.root / '.workflow.json'
+
+        def check():
+            if not path.exists():
+                return False
+            try:
+                metadata = json.loads(path.read_text())
+            except (OSError, ValueError) as error:
+                raise ValueError('Invalid cache workflow metadata; use a fresh cache') from error
+            if metadata != {'workflow': role}:
+                raise ValueError(f'Cache belongs to another workflow; use its matching CLI mode or a separate {role} cache')
+            return True
+
+        with self.operation(exclusive=False):
+            if check():
+                return
+        with self.operation(exclusive=True):
+            if not check():
+                # Older untyped generations cannot safely identify their class/PCA contracts.
+                self.invalidate_prepared()
+                with atomic_path(path) as temporary:
+                    temporary.write_text(json.dumps({'workflow': role}))
             
     @contextmanager
     def operation(self, exclusive: bool = True, blocking: bool = True):
