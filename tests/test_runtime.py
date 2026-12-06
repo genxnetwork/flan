@@ -5,6 +5,7 @@ import sys
 import unittest
 import tempfile
 import os
+import json
 
 import numpy
 
@@ -13,6 +14,40 @@ from hydra.utils import instantiate
 
 
 class RuntimeTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "the executable probe uses a POSIX shebang")
+    def test_plink_preserves_literal_arguments_and_exit_status(self):
+        with tempfile.TemporaryDirectory() as root:
+            probe = Path(root) / "plink probe"
+            probe.write_text(
+                f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n"
+            )
+            probe.chmod(0o755)
+            marker = Path(root) / "must-not-exist"
+            arguments = ["--vcf", "sample with spaces.vcf.gz", f"; touch {marker}",
+                         f"$(touch {marker})", f"`touch {marker}`", "single' and double\" quotes", "| cat"]
+            environment = os.environ.copy()
+            environment["FLAN_PLINK2"] = str(probe)
+            result = subprocess.run(
+                [str(Path(sys.executable).with_name("plink2")), *arguments],
+                cwd=root, env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertEqual(json.loads(result.stdout), arguments)
+            self.assertFalse(marker.exists())
+
+    def test_plink_treats_executable_override_as_a_literal_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            marker = Path(root) / "must-not-exist"
+            environment = os.environ.copy()
+            environment["FLAN_PLINK2"] = f"/not/a/program; touch {marker}"
+            result = subprocess.run(
+                [str(Path(sys.executable).with_name("plink2")), "--version"],
+                cwd=root, env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Cannot run PLINK 2", result.stderr)
+            self.assertFalse(marker.exists())
+
     def test_cli_import_does_not_load_training_dependencies(self):
         result = subprocess.run(
             [sys.executable, "-c", "import sys; import flan.cli; assert 'torch' not in sys.modules; assert 'mlflow' not in sys.modules"],
