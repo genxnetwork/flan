@@ -1,0 +1,54 @@
+# Smoke-test script
+
+[Getting started](../README.md#getting-started) · [Validation results](../docs/validation.md)
+
+`smoke_test.py` exercises the installed `flan` and `plink2` commands from outside the source working directory. It is a source-checkout verification tool, not an installed console command.
+
+## Run
+
+Install the project dependencies with Python 3.10 and Poetry, then run from the checkout on Linux x86-64:
+
+```bash
+poetry run python scripts/smoke_test.py --output-dir "$(mktemp -d)/synthetic run"
+```
+
+A compatible `FLAN_PLINK2` override is required on other platforms; the full trial was validated on Linux. `--output-dir` must be new or empty. An existing nonempty directory is rejected to prevent accidental reference-cache reuse. Omitting the option creates a temporary output directory and prints its path.
+
+## What runs
+
+The fixture contains 128 synthetic reference samples, 512 biallelic variants and balanced `GBR`/`YRI` labels. Settings select one fold, two PCs, batch size four, one CPU epoch and a dedicated MLflow location.
+
+The ten CLI subprocesses cover help, configuration validation, preparation, fitting, conversion/prediction of six samples with plain PVAR, conversion/prediction of one sample with compressed PVAR, and both prediction requests running concurrently against one cache.
+
+Production preparation, PLINK QC/PCA, model training/checkpoint loading and prediction run without workflow mocks. Assertions check exit statuses, checkpoint presence, report row counts, exact sample IDs, labels within the training vocabulary, private POSIX cache permissions and removal of prediction workspaces. A command timeout prevents a stalled smoke run from waiting indefinitely.
+
+## Outputs
+
+| Output | Purpose |
+| --- | --- |
+| Reference/prediction VCFs and panel | Deterministic local fixtures; no reference download required |
+| `cache/` | Prepared data, model, integrity/readiness metadata |
+| `report-*`, `concurrent-*` | Prediction reports from separate requests |
+| Per-command `.log` files | Captured stdout/stderr for diagnosis |
+| `mlruns/` | Trial-local tracking output |
+| `summary.json` | Commands, durations, statuses, verified outputs and final `passed` value |
+
+A final `PASS` requires every assertion to succeed. These synthetic results test execution and file contracts; they do not measure ancestry accuracy. The [validation report](../docs/validation.md) records the actual environment and limits of the latest trial.
+
+## Federated trial
+
+`federated_smoke_test.py` runs a real loopback server and two separate client processes through local reference ingestion, variant intersection, frequency aggregation, shared PCA, FedAvg and local prediction:
+
+```bash
+poetry run python scripts/federated_smoke_test.py --output-dir "$(mktemp -d)/federated pstack"
+poetry run python scripts/federated_smoke_test.py --pca-method pcov --rounds 1 \
+  --disjoint-labels --output-dir "$(mktemp -d)/federated pcov"
+```
+
+The default fixture has two clients with 64 samples each and 512 variants, two shared population labels, two PCs, two communication rounds and one local CPU epoch per round. `--disjoint-labels` gives each client only one of the shared populations to exercise a missing local class. `--pca-method` selects P-STACK or P-COV; `--rounds` changes communication rounds.
+
+Fourteen CLI subprocesses cover two input conversions, server/client configuration checks, three preparation processes, three fitting processes and conversion/prediction on both clients. Inputs include plain and compressed variant metadata. Output directories must be new/empty. The script chooses unused local ports, captures per-process logs, applies finite deadlines and terminates its own children after a failure.
+
+Assertions verify matching final server/client weights, one shared PCA fingerprint/run ID/vocabulary, completion markers, absence of individual genotype/sample files in the server cache, exact prediction IDs (including a leading-zero ID), allowed labels, private POSIX cache permissions and removed prediction workspaces. MLflow output is isolated per subprocess. Everything uses local fixtures and loopback RPCs; no stage is mocked and no external reference download is needed.
+
+These are execution/protocol tests. They do not validate a remote SSH deployment, ancestry accuracy, privacy against malicious participants or the paper's full experiments.

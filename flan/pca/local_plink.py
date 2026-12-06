@@ -24,7 +24,7 @@ class PCA:
     def fit(self, cache: FileCache) -> None:
         # self._calculate_allele_frequencies(cache.pfile_path())
         for fold in trange(cache.num_folds, desc='PCA on fold', unit='fold'):
-            run_plink(args_list=['--pca', 'allele-wts', str(self.args.n_components)], 
+            run_plink(args_list=['--pca', 'allele-wts', str(self.args.n_components), '--write-snplist'],
                       args_dict={'--pfile': str(cache.pfile_path(fold, 'train')),
                                  '--freq': 'counts', 
                                  '--out': cache.pfile_path(fold, 'train')})
@@ -32,35 +32,34 @@ class PCA:
     def transform(self, cache: FileCache) -> None:
         for fold in trange(cache.num_folds, desc='PCA projection on fold', unit='fold'):
             for part in ['train', 'val', 'test']:
-                # Kept the original clean arguments list
                 run_plink(args_list=['--score', str(cache.pca_path(fold, 'train', 'allele')), 
                                      '2', '5', 
                                      'header-read', 'no-mean-imputation', 'variance-standardize'],
                           args_dict={'--pfile': str(cache.pfile_path(fold, part)),
-                                     # Removed '--read-freq' to prevent loading training set NaN/0 frequencies
-                                     '--mac': '1', # Filters out 0-frequency variants locally within the split part
+                                     '--read-freq': str(cache.pca_path(fold, 'train', 'counts')),
                                      '--score-col-nums': f'6-{6+self.args.n_components - 1}',
                                      '--out': cache.pfile_path(fold, part)})
                 
                 self.pc_scatterplot(cache, fold, part)
                 
     def predict(self, cache: FileCache) -> None:
-        # Kept the original clean arguments list here too
         run_plink(args_list=['--score', str(cache.pca_path(0, 'train', 'allele')), 
                             '2', '5', 
                             'header-read', 'no-mean-imputation', 'variance-standardize'],
                  args_dict={'--pfile': str(cache.pfile_path(part='pred')),
-                            # Removed '--read-freq'
-                            '--mac': '1',
+                            '--read-freq': str(cache.pca_path(0, 'train', 'counts')),
                             '--score-col-nums': f'6-{6+self.args.n_components - 1}',
                             '--out': cache.pfile_path(part='pred')})
-        
-        
+                
+                
     def pc_scatterplot(self, cache: FileCache, fold: int, part: str) -> None:
         """ Visualises eigenvector with scatterplot [matrix] """
-        eigenvec = pandas.read_table(cache.pca_path(fold, part, 'sscore'))[['#IID', 'PC1_AVG', 'PC2_AVG']]
+        scores = pandas.read_table(cache.pca_path(fold, part, 'sscore')).rename(columns={'#IID': 'IID'})
+        if 'PC2_AVG' not in scores:
+            return
+        eigenvec = scores[['IID', 'PC1_AVG', 'PC2_AVG']]
         tg_df = pandas.read_table(cache.phenotype_path(fold, part))
-        eigenvec = pandas.merge(eigenvec, tg_df, left_on='#IID', right_on='IID')
+        eigenvec = pandas.merge(eigenvec, tg_df, on='IID')
         print(eigenvec.columns)
         eigenvec['ethnic_background_name'] = eigenvec['ancestry'].replace(TG_SUPERPOP_DICT)
         px.scatter(eigenvec, x='PC1_AVG', y='PC2_AVG', color='ethnic_background_name').write_html(cache.pca_plot_path(fold, part))

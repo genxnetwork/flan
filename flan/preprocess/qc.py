@@ -1,5 +1,6 @@
 from typing import Dict
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..utils.plink import run_plink
 from ..utils.cache import FileCache
@@ -16,26 +17,21 @@ class QC:
         self.qc_config = qc_config
     
     def fit_transform(self, cache: FileCache) -> None:
-        # Create a new output path for QC-processed data
-        qc_path = str(cache.pfile_path()) + "_qc"
-
-        run_plink(
-            args_list=[
-                '--pfile', str(cache.pfile_path()),
-                '--make-pgen'
-            ],
-            args_dict={
-                '--out': qc_path,
-                '--set-missing-var-ids': '@:#:$r:$a',
-                **self.qc_config
-            }
-        )
-
-        # ✅ VERY IMPORTANT: update cache to point to QC output
-        cache._pfile_path = qc_path
+        prefix = str(cache.pfile_path())
+        pfile_args = ['--pfile', prefix]
+        if not Path(prefix + '.pvar').exists() and Path(prefix + '.pvar.zst').exists():
+            pfile_args.append('vzs')
+        run_plink(args_list=pfile_args + ['--make-pgen'],
+                  args_dict={**{'--out': str(cache.pfile_path()), # Merging dicts here
+                                '--set-missing-var-ids': '@:#'},
+                             **self.qc_config})
+    
     
     def transform(self, source_path: str, dest_path: str) -> None:
-        run_plink(args_list=['--make-pgen', '--pfile', str(source_path)],
+        pfile_args = ['--pfile', str(source_path)]
+        if not Path(str(source_path) + '.pvar').exists() and Path(str(source_path) + '.pvar.zst').exists():
+            pfile_args.append('vzs')
+        run_plink(args_list=['--make-pgen'] + pfile_args,
                   args_dict={**{'--out': str(dest_path),
                                 '--set-missing-var-ids': '@:#'},
                              **self.qc_config})

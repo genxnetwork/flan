@@ -42,8 +42,14 @@ class PredDataModule(LightningDataModule):
 
 class DataModule(LightningDataModule):
     def __init__(
-        self, x: X, y: Y, batch_size: int = None, drop_last: bool = True
+        self, x: X, y: Y, batch_size: int = None, drop_last: bool = False
     ):
+        """Build loaders; ``drop_last`` controls incomplete training batches only.
+
+        Keep them by default so a training set smaller than ``batch_size`` still
+        produces a batch. Setting this to True deliberately discards the final
+        short training batch. Validation and test loaders always keep all samples.
+        """
         super().__init__()
         print(f'Train has {x.train.shape[0]} samples, val has {x.val.shape[0]} samples, test has {x.test.shape[0]} samples')
         self.train_dataset = TensorDataset(tensor(x.train), tensor(y.train))
@@ -69,13 +75,13 @@ class DataModule(LightningDataModule):
 
     def val_dataloader(self) -> DataLoader:
         loader = DataLoader(
-                self.val_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=self.drop_last
+                self.val_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=False
         )
         return loader
 
     def test_dataloader(self) -> DataLoader:
         loader = DataLoader(
-            self.test_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=self.drop_last
+            self.test_dataset, batch_size=self.batch_size, shuffle=False, num_workers=0, drop_last=False
         )
         return loader
 
