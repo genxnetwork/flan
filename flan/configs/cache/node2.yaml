@@ -1,2 +1,2 @@
-path: /data/flan/.cache/deep_ancestry/node2
+path: ${oc.env:FLAN_CACHE_DIR,"~/.cache/flan"}/node2
 num_folds: 1

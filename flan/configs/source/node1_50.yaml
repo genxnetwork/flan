@@ -1,1 +1,1 @@
-link: ./data/flan/node1_50
+link: ${oc.env:FLAN_DATA_DIR,"~/data/flan"}/node1_50

@@ -19,13 +19,30 @@ class SampleAlignmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'missing from the phenotype'):
                 load_phenotype(path, encode=True, keep_iids=['missing'])
 
+    def test_requested_iids_are_unique_after_string_conversion(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'labels.tsv'
+            path.write_text('IID\tancestry\n1\tGBR\n')
+            for ids in ([1, '1'], [None], [' ']):
+                with self.subTest(ids=ids), self.assertRaisesRegex(ValueError, 'nonempty and unique'):
+                    load_phenotype(path, encode=True, keep_iids=ids)
+
+    def test_na_like_iids_are_literal_sample_ids(self):
+        with tempfile.TemporaryDirectory() as root:
+            labels, scores = Path(root) / 'labels.tsv', Path(root) / 'scores.tsv'
+            labels.write_text('IID\tancestry\nNA\tGBR\nnull\tYRI\n')
+            scores.write_text('#IID\tPC1_AVG\nnull\t2\nNA\t1\n')
+            self.assertEqual(list(load_plink_pcs(scores, labels).index), ['NA', 'null'])
+            numpy.testing.assert_array_equal(load_phenotype(labels, encode=True, keep_iids=['null', 'NA']), [1, 0])
+
     def test_missing_phenotypes_fail_before_vocabulary_encoding(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'labels.tsv'
-            path.write_text('IID\tancestry\na\tGBR\nb\t\n')
-            for classes in (None, ['GBR', 'YRI']):
-                with self.subTest(classes=classes), self.assertRaisesRegex(ValueError, 'Missing phenotype'):
-                    load_phenotype(path, encode=True, classes=classes)
+            for missing in ('', 'NaN'):
+                path.write_text(f'IID\tancestry\na\tGBR\nb\t{missing}\n')
+                for classes in (None, ['GBR', 'YRI']):
+                    with self.subTest(classes=classes, missing=missing), self.assertRaisesRegex(ValueError, 'Missing phenotype'):
+                        load_phenotype(path, encode=True, classes=classes)
 
     def test_missing_duplicate_and_empty_iids_fail(self):
         with tempfile.TemporaryDirectory() as root:
@@ -58,13 +75,28 @@ class SampleAlignmentTests(unittest.TestCase):
     def test_local_loader_aligns_every_partition_by_phenotype_order(self):
         with tempfile.TemporaryDirectory() as root:
             cache = FileCache(CacheArgs(Path(root), 1))
-            for part in ('train', 'val', 'test'):
-                cache.phenotype_path(0, part).write_text('IID\tancestry\n0001\tYRI\n0002\tGBR\n')
+            cases = {'train': (['0001', '0002'], ['YRI', 'GBR'], [[1, 10], [2, 20]], [1, 0]),
+                     'val': (['NA'], ['YRI'], [[3, 30]], [1]),
+                     'test': (['test2', 'test1'], ['GBR', 'YRI'], [[4, 40], [5, 50]], [0, 1])}
+            for part, (ids, labels, values, _) in cases.items():
+                cache.phenotype_path(0, part).write_text('IID\tancestry\n' + ''.join(
+                    f'{iid}\t{label}\n' for iid, label in zip(ids, labels)))
                 cache.pca_path(0, part, 'sscore').write_text(
-                    '#FID\tIID\tPC1_AVG\tPC2_AVG\nf\t0002\t2\t20\nf\t0001\t1\t10\n')
+                    '#FID\tIID\tPC1_AVG\tPC2_AVG\n' + ''.join(
+                        f'f\t{iid}\t{value[0]}\t{value[1]}\n' for iid, value in reversed(list(zip(ids, values)))))
             x, y = LocalDataLoader().load(cache, 0)
+            for part, (_, _, values, encoded) in cases.items():
+                numpy.testing.assert_array_equal(getattr(x, part), values)
+                numpy.testing.assert_array_equal(getattr(y, part), encoded)
+
+    def test_numeric_label_vocabulary_matches_raw_label_types(self):
+        with tempfile.TemporaryDirectory() as root:
+            cache = FileCache(CacheArgs(Path(root), 1))
             for part in ('train', 'val', 'test'):
-                numpy.testing.assert_array_equal(getattr(x, part), [[1, 10], [2, 20]])
+                cache.phenotype_path(0, part).write_text('IID\tlabel\na\t20\nb\t10\n')
+                cache.pca_path(0, part, 'sscore').write_text('#IID\tPC1_AVG\na\t1\nb\t2\n')
+            _, y = LocalDataLoader().load(cache, 0)
+            for part in ('train', 'val', 'test'):
                 numpy.testing.assert_array_equal(getattr(y, part), [1, 0])
 
 

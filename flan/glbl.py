@@ -276,7 +276,8 @@ class GlobalAncestry:
         pred_names = target_names[pred_classes.detach().cpu().numpy()]
         
         psam = pandas.read_table(str(self.cache.pfile_path(part='pred')) + '.psam',
-                                 dtype={'#IID': str, 'IID': str, '#FID': str, 'FID': str})
+                                 dtype={'#IID': str, 'IID': str, '#FID': str, 'FID': str},
+                                 keep_default_na=False, na_values=[''])
         psam.loc[:, 'Ancestry'] = pred_names
         os.makedirs(self.args.predict.report_dir, exist_ok=True)
         psam.to_csv(Path(self.args.predict.report_dir) / 'predictions.tsv', sep='\t', index=False)

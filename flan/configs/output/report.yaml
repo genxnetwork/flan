@@ -1,2 +1,4 @@
-_target_: deep_ancestry.ReportArgs
-dest_dir: 'output'
+# @package predict
+_target_: flan.glbl.PredArgs
+pfile: null
+report_dir: output

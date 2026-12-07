@@ -29,7 +29,7 @@ class Y:
 
 
 def _read_sample_table(path):
-    data = pandas.read_table(path, dtype={'IID': str, '#IID': str}).rename(columns={'#IID': 'IID'})
+    data = pandas.read_table(path, converters={'IID': str, '#IID': str}).rename(columns={'#IID': 'IID'})
     if 'IID' not in data:
         raise ValueError(f'Sample table requires an IID column: {path}')
     ids = data['IID']
@@ -38,19 +38,15 @@ def _read_sample_table(path):
     return data.set_index('IID')
 
 
-def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False, classes=None, keep_iids=None) -> numpy.ndarray:
-    """
-    :param phenotype_path: Phenotypes location
-    :param out_type: convert to type
-    :param encode: whether phenotypes are strings and we want to code them as ints)
-    :param keep_iids: optional exact subset/order; every requested IID must have a phenotype
-    """
+def _phenotype_values(phenotype_path, keep_iids=None):
     data = _read_sample_table(phenotype_path)
     if keep_iids is not None:
         requested = pandas.Index(keep_iids)
-        if requested.empty or requested.hasnans or requested.has_duplicates:
+        if requested.empty or requested.hasnans:
             raise ValueError('Requested phenotype IIDs must be nonempty and unique')
         requested = requested.astype(str)
+        if requested.has_duplicates or (requested.str.strip() == '').any():
+            raise ValueError('Requested phenotype IIDs must be nonempty and unique')
         if not requested.isin(data.index).all():
             raise ValueError(f'Requested IIDs are missing from the phenotype table: {phenotype_path}')
         data = data.reindex(requested)
@@ -59,6 +55,12 @@ def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False
     data = data.iloc[:, -1].values
     if pandas.isna(data).any():
         raise ValueError(f'Missing phenotype labels: {phenotype_path}')
+    return data
+
+
+def load_phenotype(phenotype_path: str, out_type = numpy.float32, encode = False, classes=None, keep_iids=None) -> numpy.ndarray:
+    """Read labels, optionally selecting an exact IID subset/order and a shared vocabulary."""
+    data = _phenotype_values(phenotype_path, keep_iids)
     if encode:
         classes = numpy.unique(data) if classes is None else classes
         lookup = {label: index for index, label in enumerate(classes)}
@@ -102,7 +104,7 @@ class LocalDataLoader:
 
     def load(self, cache: FileCache, fold: int, classes=None) -> Tuple[X, Y]:
 
-        classes = numpy.unique(load_phenotype(cache.phenotype_path(fold, 'train'), out_type=str)) if classes is None else classes
+        classes = numpy.unique(_phenotype_values(cache.phenotype_path(fold, 'train'))) if classes is None else classes
         y_train = self._load_phenotype(cache.phenotype_path(fold, 'train'), classes)
         y_val = self._load_phenotype(cache.phenotype_path(fold, 'val'), classes)
         y_test = self._load_phenotype(cache.phenotype_path(fold, 'test'), classes)

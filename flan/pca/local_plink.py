@@ -57,11 +57,13 @@ class PCA:
                 
     def pc_scatterplot(self, cache: FileCache, fold: int, part: str) -> None:
         """ Visualises eigenvector with scatterplot [matrix] """
-        scores = pandas.read_table(cache.pca_path(fold, part, 'sscore')).rename(columns={'#IID': 'IID'})
+        scores = pandas.read_table(cache.pca_path(fold, part, 'sscore'), dtype={'#IID': str, 'IID': str},
+                                    keep_default_na=False, na_values=['']).rename(columns={'#IID': 'IID'})
         if 'PC2_AVG' not in scores:
             return
         eigenvec = scores[['IID', 'PC1_AVG', 'PC2_AVG']]
-        tg_df = pandas.read_table(cache.phenotype_path(fold, part))
+        tg_df = pandas.read_table(cache.phenotype_path(fold, part), dtype={'IID': str},
+                                 keep_default_na=False, na_values=[''])
         eigenvec = pandas.merge(eigenvec, tg_df, on='IID')
         print(eigenvec.columns)
         eigenvec['ethnic_background_name'] = eigenvec['ancestry'].replace(TG_SUPERPOP_DICT)

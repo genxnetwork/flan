@@ -14,7 +14,7 @@ class PgenCopy:
     def fit_transform(self, cache: FileCache):
         if not self.args.link:
             raise ValueError('Client preparation requires source.link=/path/to/PLINK_prefix')
-        prefix = str(self.args.link)
+        prefix = str(Path(self.args.link).expanduser())
         extensions = ['.pgen', '.psam']
         variant = '.pvar' if Path(prefix + '.pvar').is_file() else '.pvar.zst'
         extensions.append(variant)
@@ -38,9 +38,9 @@ class PhenotypeExtractor:
             first[0] in ('IID', 'FID') and any(column in first for column in ('ancestry', 'Population', 'pop'))
         )
         if header:
-            samples = pandas.read_table(path, dtype=str).rename(columns={'#IID': 'IID', '#FID': 'FID'})
+            samples = pandas.read_table(path, dtype=str, keep_default_na=False, na_values=['']).rename(columns={'#IID': 'IID', '#FID': 'FID'})
         else:
-            samples = pandas.read_table(path, header=None, dtype=str,
+            samples = pandas.read_table(path, header=None, dtype=str, keep_default_na=False, na_values=[''],
                                         names=['IID', 'PAT', 'MAT', 'SEX', 'SuperPop', 'Population'])
             # Normalize the legacy headerless form for all subsequent PLINK stages.
             with atomic_path(path) as temporary:

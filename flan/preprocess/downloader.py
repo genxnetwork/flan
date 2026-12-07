@@ -141,7 +141,8 @@ class TGDownloader:
 
     def _create_keep_samples_file(self, cache: FileCache):
         sf_path = cache.keep_samples_path()
-        phenotypes = pandas.read_table(cache.root / 'source.panel.tsv', dtype=str).rename(
+        phenotypes = pandas.read_table(cache.root / 'source.panel.tsv', dtype=str,
+                                        keep_default_na=False, na_values=['']).rename(
             columns={'sample': 'IID', 'pop': 'ancestry', 'in phase 3': 'in_phase3'}
         )
         if not {'IID', 'ancestry'}.issubset(phenotypes.columns):

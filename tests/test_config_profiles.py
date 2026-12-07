@@ -1,0 +1,62 @@
+"""Portable node/server paths and a resolvable report profile."""
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from hydra import compose, initialize_config_dir
+from hydra.utils import instantiate
+
+
+CONFIGS = str(Path(__file__).resolve().parents[1] / 'flan/configs')
+
+
+def configured(name, overrides=()):
+    with initialize_config_dir(config_dir=CONFIGS, version_base='1.2'):
+        return instantiate(compose(config_name=name, overrides=list(overrides)))
+
+
+class ConfigProfileTests(unittest.TestCase):
+    def test_node_and_server_default_paths_are_independent_of_cwd(self):
+        original = Path.cwd()
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ):
+            os.environ.pop('FLAN_CACHE_DIR', None)
+            os.environ.pop('FLAN_DATA_DIR', None)
+            snapshots = []
+            try:
+                for directory in (Path(root), Path(root) / 'other'):
+                    directory.mkdir(exist_ok=True)
+                    os.chdir(directory)
+                    node, server = configured('node'), configured('server')
+                    snapshots.append((Path(node.cache.path).expanduser(),
+                                      Path(node.source.link).expanduser(),
+                                      Path(server.cache.path).expanduser()))
+            finally:
+                os.chdir(original)
+            self.assertEqual(snapshots[0], snapshots[1])
+            self.assertTrue(all(path.is_absolute() for path in snapshots[0]))
+            self.assertNotEqual(snapshots[0][0], snapshots[0][2])
+            global_path = Path(configured('config').cache.path).expanduser()
+            self.assertFalse(snapshots[0][0].is_relative_to(global_path))
+            self.assertFalse(snapshots[0][2].is_relative_to(global_path))
+
+    def test_node_and_server_path_roots_are_configurable(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
+            'FLAN_CACHE_DIR': str(Path(root) / 'caches'), 'FLAN_DATA_DIR': str(Path(root) / 'data'),
+        }):
+            for profile in ('node1', 'node2'):
+                node = configured('node', [f'cache={profile}', f'source={profile}_50' if profile == 'node1' else 'source=node2_pgen50'])
+                self.assertEqual(Path(node.cache.path), Path(root) / 'caches' / profile)
+                self.assertEqual(Path(node.source.link), Path(root) / 'data' / f'{profile}_50')
+            self.assertEqual(Path(configured('server').cache.path), Path(root) / 'caches/server')
+
+    def test_report_profile_uses_the_prediction_dataclass(self):
+        from flan.glbl import PredArgs
+        args = configured('config', ['+output=report'])
+        self.assertIsInstance(args.predict, PredArgs)
+        self.assertEqual(args.predict.report_dir, 'output')
+
+
+if __name__ == '__main__':
+    unittest.main()
