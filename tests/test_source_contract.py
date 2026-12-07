@@ -3,6 +3,8 @@ import gzip
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import shutil
 
 from flan.preprocess.downloader import SourceArgs, TGDownloader
 from flan.preprocess.pgen import PgenCopy, PhenotypeExtractor
@@ -10,6 +12,29 @@ from flan.utils.cache import CacheArgs, FileCache
 
 
 class SourceContractTests(unittest.TestCase):
+    def test_changed_input_cannot_publish_a_copy_with_an_old_fingerprint(self):
+        with tempfile.TemporaryDirectory() as root:
+            prefix = Path(root) / 'input'
+            for extension in ('.pgen', '.psam', '.pvar'):
+                Path(str(prefix) + extension).write_bytes(b'original')
+            source = PgenCopy(SourceArgs(link=str(prefix)))
+            cache = FileCache(CacheArgs(Path(root) / 'cache', 1))
+            expected = source.input_fingerprints()
+            copyfile = shutil.copyfile
+
+            def change_during_copy(original, destination):
+                original.write_bytes(b'changed after fingerprinting')
+                return copyfile(original, destination)
+
+            with patch('flan.preprocess.pgen.shutil.copyfile', side_effect=change_during_copy):
+                with self.assertRaisesRegex(ValueError, 'contents changed after fingerprinting'):
+                    source.fit_transform(cache, expected_fingerprints=expected)
+            self.assertFalse(cache.pfile_path().with_suffix('.pgen').exists())
+            current = source.input_fingerprints()
+            source.fit_transform(cache, expected_fingerprints=current)
+            for extension, fingerprint in current.items():
+                self.assertEqual(source._fingerprint(Path(str(cache.pfile_path()) + extension)), fingerprint)
+
     def test_fingerprint_tracks_each_file_at_an_unchanged_prefix(self):
         with tempfile.TemporaryDirectory() as root:
             prefix = Path(root) / 'input'

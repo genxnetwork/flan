@@ -65,7 +65,7 @@ class CacheContractTests(unittest.TestCase):
                 workflow = workflow_type.__new__(workflow_type)
                 workflow.cache = cache
                 workflow.args = SimpleNamespace(start_stage='pca', pca=SimpleNamespace(n_components=2),
-                                                federation=SimpleNamespace(n_components=2))
+                                                federation=SimpleNamespace(n_components=2, cohort_id='fixed-cohort'))
                 workflow._prediction_owner = None
                 workflow._preparation_configuration = lambda: configuration
                 workflow.stages = [('pca', SimpleNamespace(fit_transform=lambda value: calls.append(value)))]

@@ -7,6 +7,7 @@ port: 7504
 rounds: 10
 local_epochs: 1
 min_clients: 2
+cohort_id: null
 n_components: 10
 timeout: 120.0
 seed: 34

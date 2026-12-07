@@ -32,12 +32,15 @@ class FederationArgs:
     rounds: int = 10
     local_epochs: int = 1
     min_clients: int = 2
+    cohort_id: str = None
     n_components: int = 10
     classes: list = field(default_factory=lambda: sorted(TG_SUPERPOP_DICT))
     timeout: float = 120.0
     seed: int = 34
 
     def __post_init__(self):
+        if self.cohort_id is not None and (not isinstance(self.cohort_id, str) or not self.cohort_id.strip()):
+            raise ValueError('federation.cohort_id must be a nonempty string or null')
         if self.pca_method not in ('pstack', 'pcov'):
             raise ValueError('federation.pca_method must be pstack or pcov')
         for port in (self.qc_port, self.pca_port):
@@ -59,6 +62,12 @@ class FederationArgs:
 
     def address(self):
         return ServerArgs(self.host, self.port, 'fedavg', self.local_epochs).listen_address()
+
+
+def require_preparation_cohort(args):
+    if not args.cohort_id:
+        raise ValueError('Partial federated preparation requires federation.cohort_id; '
+                         'set it during full preparation and change it whenever participants change')
 
 
 def reference_fingerprint(cache):

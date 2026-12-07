@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from .utils.cache import FileCache, CacheArgs
 from .fl_engine.utils import ServerArgs
-from .fl_engine.ancestry import FederationArgs, fit_server
+from .fl_engine.ancestry import FederationArgs, fit_server, require_preparation_cohort
 from .preprocess.fed_qc import FedVariantQCServer
 from .pca.federated_plink import FedPCAServer
 
@@ -35,7 +35,10 @@ class AncestryServer:
 
     def _preparation_configuration(self):
         return {
+            'cohort_id': self.args.federation.cohort_id,
             'qc_participants': self.args.fed_qc.min_clients,
+            'qc_method': self.args.fed_qc.strategy,
+            'qc_settings': self.args.fed_qc.strategy_args,
             'pca_participants': self.args.fed_pca.min_clients,
             'pca_method': self.args.fed_pca.strategy,
             'pca_settings': self.args.fed_pca.strategy_args,
@@ -45,6 +48,8 @@ class AncestryServer:
         with self.cache.operation(exclusive=True):
             configuration = self._preparation_configuration()
             if self.args.start_stage not in (None, '', 'variant_qc'):
+                self.cache.require_prepared(self.args.federation.n_components)
+                require_preparation_cohort(self.args.federation)
                 self.cache.require_prepared(self.args.federation.n_components, configuration)
             self.cache.invalidate_prepared()
             for name, stage in self.stages:

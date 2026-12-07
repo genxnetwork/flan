@@ -43,6 +43,8 @@ COMMON=('federation.classes=[GBR,YRI]' federation.n_components=2 \
 
 The default vocabulary contains the supported 1000 Genomes population codes. Use separate caches for the server and every client. Set `federation.min_clients` to the intended number of participants: a stage freezes its initial cohort, and a late or replacement client cannot silently enter it.
 
+Full preparation works with the default `federation.cohort_id=null`. If you intend to resume at a later `start_stage`, also set an explicit shared `federation.cohort_id=study-v1` in `COMMON` during full preparation. Keep it on partial reruns; assign a new ID and prepare fully on all nodes whenever the participating data nodes change, including replacements with the same participant count. Without an explicit ID, partial preparation is rejected. This is an operator-declared identity, separate from transport authentication; see the [configuration contract](../flan/configs/README.md#federated-groups).
+
 ## 1. Prepare the reference
 
 Start the server, then both clients in separate terminals. Replace the paths with your own:

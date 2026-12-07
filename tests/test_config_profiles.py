@@ -57,6 +57,50 @@ class ConfigProfileTests(unittest.TestCase):
             server.args.fed_pca.min_clients += 1
             with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
                 server.cache.require_prepared(10, server._preparation_configuration())
+            server.args.fed_pca.min_clients -= 1
+            for field, changed in (('strategy', 'changed-strategy'), ('strategy_args', {'changed': True})):
+                original = getattr(server.args.fed_qc, field)
+                setattr(server.args.fed_qc, field, changed)
+                with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                    server.cache.require_prepared(10, server._preparation_configuration())
+                setattr(server.args.fed_qc, field, original)
+
+    def test_partial_preparation_requires_an_explicit_unchanged_cohort(self):
+        from flan.node import NodeAncestry
+        from flan.server import AncestryServer
+        from flan.utils.cache import CacheArgs, FileCache
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root:
+            prefix = Path(root) / 'input'
+            for extension in ('.pgen', '.psam', '.pvar'):
+                Path(str(prefix) + extension).write_text('stable input')
+            for profile, workflow_type in (('node', NodeAncestry), ('server', AncestryServer)):
+                workflow = workflow_type.__new__(workflow_type)
+                workflow.args = configured(profile)
+                if profile == 'node':
+                    workflow.args.source.link = str(prefix)
+                workflow.cache = FileCache(CacheArgs(Path(root) / profile, 1))
+                workflow._prediction_owner = None
+                workflow.args.start_stage = 'pca'
+                calls = []
+                workflow.stages = [('pca', SimpleNamespace(fit_transform=lambda cache: calls.append(cache)))]
+                workflow.cache.mark_prepared(10, workflow._preparation_configuration())
+                marker = workflow.cache.root / '.prepared.json'
+                previous = marker.read_bytes()
+                with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, 'requires federation.cohort_id'):
+                    workflow.prepare()
+                self.assertEqual(marker.read_bytes(), previous)
+                self.assertEqual(calls, [])
+                workflow.args.federation.cohort_id = 'study-participants-v1'
+                workflow.cache.mark_prepared(10, workflow._preparation_configuration())
+                workflow.prepare()
+                self.assertEqual(calls, [workflow.cache])
+                previous = marker.read_bytes()
+                workflow.args.federation.cohort_id = 'study-participants-v2'
+                with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                    workflow.prepare()
+                self.assertEqual(marker.read_bytes(), previous)
+                self.assertEqual(calls, [workflow.cache])
 
     def test_node_and_server_default_paths_are_independent_of_cwd(self):
         original = Path.cwd()

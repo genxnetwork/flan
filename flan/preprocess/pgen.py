@@ -26,21 +26,27 @@ class PgenCopy:
         return inputs
 
     def input_fingerprints(self):
-        result = {}
-        for extension, path in self._input_paths().items():
-            digest = hashlib.sha256()
-            with path.open('rb') as source:
-                for chunk in iter(lambda: source.read(1024 * 1024), b''):
-                    digest.update(chunk)
-            result[extension] = digest.hexdigest()
-        return result
+        return {extension: self._fingerprint(path) for extension, path in self._input_paths().items()}
 
-    def fit_transform(self, cache: FileCache):
+    @staticmethod
+    def _fingerprint(path):
+        digest = hashlib.sha256()
+        with path.open('rb') as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def fit_transform(self, cache: FileCache, expected_fingerprints=None):
         inputs = self._input_paths()
+        expected = self.input_fingerprints() if expected_fingerprints is None else expected_fingerprints
+        if set(inputs) != set(expected):
+            raise ValueError('Client input files changed after fingerprinting; rerun preparation')
         for extension, source in inputs.items():
             destination = Path(str(cache.pfile_path()) + extension)
             with atomic_path(destination) as temporary:
                 shutil.copyfile(source, temporary)
+                if self._fingerprint(temporary) != expected[extension]:
+                    raise ValueError('Client input contents changed after fingerprinting; rerun preparation')
         other_variant = '.pvar.zst' if '.pvar' in inputs else '.pvar'
         Path(str(cache.pfile_path()) + other_variant).unlink(missing_ok=True)
 

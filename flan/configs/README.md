@@ -84,12 +84,15 @@ Server/client modes compose `federation/default.yaml`. Shared fields must match 
 | `federation.n_components` | `10` | Shared reference feature count |
 | `federation.classes` | Sorted supported population codes | One common class order; a client may contain only a subset |
 | `federation.min_clients` | `2` | Set to the intended participant count; late joining/substitution is rejected after a stage starts |
+| `federation.cohort_id` | `null` | Operator-assigned identity of the participating data nodes; required for partial preparation |
 | `federation.rounds` | `10` | FedAvg communication rounds |
 | `federation.local_epochs` | `1` | Local training epochs per round |
 | `federation.timeout` | `120` seconds | Bounded participant/RPC waits; increase for longer local computations |
 | `federation.seed` | `34` | Model initialization seed |
 
 The four ports must be distinct. QC/PCA group values refer to these shared fields through interpolation. Each client has one data fold and a separate cache; the server keeps aggregate reference/model artifacts in its own cache. Prediction uses the saved model's shared class vocabulary.
+
+To reuse preparation prerequisites with `start_stage`, set the same nonempty `federation.cohort_id`, such as `study-v1`, on the server and every client **during full preparation**, and retain it on partial reruns. Change it and rerun full preparation on all participants whenever a data node joins, leaves or is replaced, even if the participant count stays the same. With the default `null`, partial preparation fails before modifying readiness. The ID is a deployment declaration; the program does not discover participant identities across separate preparation processes. It does not provide peer authentication. Source-file hashes and QC/PCA settings are checked separately, including the server's configured QC strategy and strategy arguments.
 
 Client preparation takes an existing local PLINK prefix, not the global VCF/panel source. Standard headered PSAM input can carry `ancestry`, `Population` or `pop` labels; the legacy six-column form remains supported. See the [complete federated workflow](../../docs/federated.md) for commands, compatible input requirements and tunnel setup.
 

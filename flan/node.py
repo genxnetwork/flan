@@ -9,7 +9,8 @@ from .preprocess import (QC, QCArgs, FedVariantQCNode, FoldSplitter, SplitArgs, 
                          PgenCopy, PhenotypeExtractor, FedVariantQCArgs, Pruner, PrunerArgs)
 from .nn.models import ModelArgs, OptimizerArgs, SchedulerArgs
 from .fl_engine.utils import NodeArgs
-from .fl_engine.ancestry import FederationArgs, fit_client, prediction_features, read_model_metadata
+from .fl_engine.ancestry import (FederationArgs, fit_client, prediction_features,
+                                 read_model_metadata, require_preparation_cohort)
 from .pca.federated_plink import FedPCANode, FedPCAClientArgs
 
 
@@ -74,6 +75,7 @@ class NodeAncestry(GlobalAncestry):
             'pca': {'method': self.args.fed_pca.method, 'components': self.args.fed_pca.n_components},
             'split': {'folds': self.cache.num_folds, 'seed': 34},
             'participants': self.args.federation.min_clients,
+            'cohort_id': self.args.federation.cohort_id,
         }
 
     def prepare(self):
@@ -82,13 +84,17 @@ class NodeAncestry(GlobalAncestry):
         with self.cache.operation(exclusive=True):
             if self.args.start_stage not in (None, '', 'source'):
                 self.cache.require_prepared(self.args.pca.n_components)
+                require_preparation_cohort(self.args.federation)
             configuration = self._preparation_configuration()
             if self.args.start_stage not in (None, '', 'source'):
                 self.cache.require_prepared(self.args.pca.n_components, configuration)
             self.cache.invalidate_prepared()
             for name, stage in self.stages:
                 print(f'Running client preparation stage {name}', flush=True)
-                stage.fit_transform(self.cache)
+                if name == 'source':
+                    stage.fit_transform(self.cache, expected_fingerprints=configuration['source_files'])
+                else:
+                    stage.fit_transform(self.cache)
             self.cache.mark_prepared(self.args.pca.n_components, configuration)
 
     def fit(self):

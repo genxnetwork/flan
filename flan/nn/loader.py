@@ -29,6 +29,7 @@ class Y:
 
 
 def _read_sample_table(path):
+    # Preserve raw IID tokens while keeping numeric/NA parsing for labels and PCs.
     data = pandas.read_table(path, converters={'IID': str, '#IID': str}).rename(columns={'#IID': 'IID'})
     if 'IID' not in data:
         raise ValueError(f'Sample table requires an IID column: {path}')

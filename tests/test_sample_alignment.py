@@ -30,10 +30,11 @@ class SampleAlignmentTests(unittest.TestCase):
     def test_na_like_iids_are_literal_sample_ids(self):
         with tempfile.TemporaryDirectory() as root:
             labels, scores = Path(root) / 'labels.tsv', Path(root) / 'scores.tsv'
-            labels.write_text('IID\tancestry\nNA\tGBR\nnull\tYRI\n')
-            scores.write_text('#IID\tPC1_AVG\nnull\t2\nNA\t1\n')
-            self.assertEqual(list(load_plink_pcs(scores, labels).index), ['NA', 'null'])
-            numpy.testing.assert_array_equal(load_phenotype(labels, encode=True, keep_iids=['null', 'NA']), [1, 0])
+            labels.write_text('IID\tancestry\nNA\tGBR\nnull\tYRI\nnan\tGBR\nNaN\tYRI\n')
+            scores.write_text('#IID\tPC1_AVG\nNaN\t4\nnan\t3\nnull\t2\nNA\t1\n')
+            self.assertEqual(list(load_plink_pcs(scores, labels).index), ['NA', 'null', 'nan', 'NaN'])
+            numpy.testing.assert_array_equal(
+                load_phenotype(labels, encode=True, keep_iids=['nan', 'NA', 'null', 'NaN']), [0, 0, 1, 1])
 
     def test_missing_phenotypes_fail_before_vocabulary_encoding(self):
         with tempfile.TemporaryDirectory() as root:

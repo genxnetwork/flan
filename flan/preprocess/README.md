@@ -41,3 +41,5 @@ Each completed raw source has a source/SHA-256 manifest. Reuse requires the byte
 Global prediction uses an already converted PLINK prefix: `.pgen`, `.psam`, and `.pvar` or `.pvar.zst`. Its files are copied into a private per-request workspace. Variant QC extracts the fold-0 training variant list before PCA projection. The final report retains sample metadata/IDs from that request's PLINK sample file.
 
 Federated client preparation uses `PgenCopy`/`PhenotypeExtractor` instead of the global VCF/panel downloader. It accepts plain/compressed variant metadata and labeled headered PSAM files, while preserving the legacy six-column input form. The [federated guide](../../docs/federated.md) describes the shared-reference contract and training workflow.
+
+Preparation fingerprints the selected client input files and verifies each temporary copy against those SHA-256 hashes before publication. A source changed between fingerprinting and copying stops preparation without publishing readiness; rerun with stable inputs. Partial preparation also requires the unchanged, explicitly declared [cohort identity](../configs/README.md#federated-groups).
