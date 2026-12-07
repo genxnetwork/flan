@@ -96,3 +96,16 @@ Client preparation takes an existing local PLINK prefix, not the global VCF/pane
 The node1/node2/server cache profiles default to separate directories under `~/.cache/flan`, apart from the legacy global cache. Set `FLAN_CACHE_DIR` to an absolute base directory to relocate them. Example client sources use `~/data/flan/node1_50` and `node2_50`; set absolute `FLAN_DATA_DIR` to relocate those inputs. These defaults are stable across working directories. Explicit relative `cache.path`/`source.link` overrides remain relative to the caller's directory.
 
 The optional `+output=report` profile sets `predict.report_dir=output` using the existing prediction dataclass. For example, `poetry run flan global prepare --check-config +output=report` validates the profile without running preparation.
+
+### Existing deployments
+
+To keep the former `/data/flan` locations, set these in each participating terminal before using the node/server profiles:
+
+```bash
+export FLAN_CACHE_DIR=/data/flan/.cache/deep_ancestry
+export FLAN_DATA_DIR=/data/flan
+```
+
+This retains node1/node2/server cache paths and the example input prefixes in place. For a previously relative layout, use its absolute base directories instead. Explicit `cache.path` and `source.link` overrides are also supported. No files are moved automatically.
+
+Prepared-cache contract version 2 changes variant naming and training-PCA filtering. Older preparations must complete full `prepare` and `fit` again before use, even when their cache location is preserved. For federation, rerun preparation/fitting with all participants; do not use `start_stage` to skip this upgrade. Repeat the original source, fold/PC and QC overrides when rerunning. Raw inputs and cached source files can stay in place. See [cache compatibility](../utils/README.md#locks-and-generations).

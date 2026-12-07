@@ -32,6 +32,8 @@ Some focused tests use controlled transfer/listener failures and lightweight sta
 
 Source tests alone can hide missing package data or console scripts. For packaging changes, build/install the wheel in a clean dependency environment, change to a directory outside the checkout, and run this suite with an absolute `-s` path plus the smoke script. Also check `flan --help` and `plink2 --version` in a separate wheel installation without training dependencies. The recorded trial does this explicitly; see [versions, results and limits](../docs/validation.md).
 
+The reproducible [installed-wheel compatibility check](../scripts/README.md#installed-wheel-compatibility) separately verifies module provenance, the legacy Hydra target and packaged report configuration. Cache-contract tests reject legacy/future versions before fit/predict and prevent partial preparation from blessing incompatible artifacts.
+
 The federation suite also checks bounded participant waits, stable cohorts, cleanup and failure propagation over real RPCs, finite model schemas, sample-weighted aggregation, checkpoint loading, shared label encoding, equivalent P-STACK/P-COV subspaces, ALT-row selection and standard/legacy client inputs.
 
 Keep assertions tied to observable behavior and failure recovery. Update the relevant guide when input contracts, CLI commands or lifecycle requirements change. Keep generated environments, logs, fixtures and wheels outside version control.

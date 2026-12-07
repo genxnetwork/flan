@@ -58,3 +58,14 @@ Fourteen CLI subprocesses cover two input conversions, server/client configurati
 Assertions verify matching final server/client weights, one shared PCA fingerprint/run ID/vocabulary, completion markers, absence of individual genotype/sample files in the server cache, exact prediction IDs (including a leading-zero ID), allowed labels, private POSIX cache permissions and removed prediction workspaces. MLflow output is isolated per subprocess. Everything uses local fixtures and loopback RPCs; no stage is mocked and no external reference download is needed.
 
 These are execution/protocol tests. They do not validate a remote SSH deployment, ancestry accuracy, privacy against malicious participants or the paper's full experiments.
+
+## Installed-wheel compatibility
+
+Build the wheel, then run this check using the locked runtime dependency environment:
+
+```bash
+poetry build --format wheel
+poetry run python scripts/check_wheel.py dist/flan-0.1.0-py3-none-any.whl
+```
+
+The checker creates a temporary virtual environment, installs the wheel without downloads, and runs outside the checkout. It borrows the caller's installed dependency directory without processing its editable-package path files. Assertions verify that FLAN, `deep_ancestry` and the resolved legacy Hydra class come from the new installation, then check CLI help and the report profile. This detects an omitted compatibility package even when source imports work. The temporary environment is removed afterward; dependency resolution itself is outside this check.

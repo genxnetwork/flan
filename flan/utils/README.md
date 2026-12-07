@@ -41,6 +41,8 @@ Preparation first invalidates readiness, then publishes `.prepared.json` only af
 
 Caches created before completion markers must successfully complete preparation and fitting once. Existing cache files are retained; a location change is not performed automatically. Do not edit markers manually to bypass a failure.
 
+`.prepared.json` also records `pipeline_version=2`, binding the artifacts to allele-qualified variant IDs and the retained training PCA basis. Missing/different versions are rejected by both fitting and prediction, regardless of matching fold/PC settings. Rerun full preparation and fitting to upgrade. Partial server/client preparation requires a completed compatible cache; it cannot certify legacy or interrupted artifacts by skipping earlier stages. [Existing deployment paths](../configs/README.md#existing-deployments) can be preserved explicitly.
+
 Locks coordinate processes on one host/local filesystem. They are not a protocol for a cache shared across federation hosts.
 
 ## Atomic files and source integrity

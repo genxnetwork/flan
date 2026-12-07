@@ -103,21 +103,22 @@ A standard Linux lockfile installation can include CUDA libraries even for CPU e
 
 ## Pipeline edge-case validation (PR #4)
 
-Validation date: 2026-12-07 (UTC and Asia/Yerevan). Runtime revision: [`2c26e04868e99bb33e4330ba82ce598087ee3c29`](https://github.com/genxnetwork/flan/commit/2c26e04868e99bb33e4330ba82ce598087ee3c29).
+Validation date: 2026-12-07 (UTC and Asia/Yerevan). Runtime revision: [`4bf9e5112ac59c7c2575ebbcf569b692d86d0d96`](https://github.com/genxnetwork/flan/commit/4bf9e5112ac59c7c2575ebbcf569b692d86d0d96).
 
-Python/model/RPC processes ran on macOS 27.2.1 arm64 with Python 3.10.22, PyTorch 2.0.0, Lightning 2.0.2 and Flower 1.4.0. The unchanged bundled Linux x86-64 PLINK binary ran in a networkless Ubuntu container through a local executable wrapper, with only the checkout and trial directory mounted. This is a mixed-host source-runtime check, distinct from the installed-wheel Linux baseline above. Native `pip check` reports unsupported platform tags for the legacy torch/grpcio wheels: their WHEEL metadata declares x86-64 while the installed binaries are arm64/universal2. Reinstalling the cached arm64/universal2 wheels preserves this upstream metadata discrepancy. The execution checks below passed; a clean native dependency-platform check is not claimed.
+Python/model/RPC processes ran on macOS 27.2.1 arm64 with Python 3.10.22, PyTorch 2.0.0, Lightning 2.0.2 and Flower 1.4.0. The unchanged bundled Linux x86-64 PLINK binary ran in a networkless Ubuntu container through a local executable wrapper, with only the checkout and trial directory mounted. This is a mixed-host source-runtime check, distinct from the installed-wheel Linux baseline above. Native `pip check` reports unsupported platform tags for the legacy torch/grpcio wheels: their WHEEL metadata declares x86-64 while the installed binaries are arm64/universal2. The corresponding cached wheel archives contain the same platform-tag discrepancy. The execution checks below passed; a clean native dependency-platform check is not claimed.
 
 | Check | Observed result |
 | --- | --- |
-| Regression suite | 66 passed, including exact IID alignment, numeric labels, literal NA-like IDs, partition-specific data, portable profiles and legacy targets |
+| Regression suite | 68 passed, including exact IID alignment, numeric labels, literal NA-like IDs, partition-specific data, portable profiles and legacy targets |
 | Global edge-case trial | 10 successful CLI processes plus one expected failure; 128 samples, 513 input records / 512 distinct variants, one fold, two PCs and one CPU epoch |
 | Missing IDs at the same position | Unique chromosome/position/REF/ALT IDs generated; an existing named ID retained |
 | Identical/conflicting duplicate records | Identical records collapsed; conflicting genotype data rejected before preparation readiness |
 | Fixed reference variants retained through QC | Both excluded from the training PCA variant list; projection used training frequencies and variants |
 | Single/concurrent predictions | Correct six-/one-sample reports, exact IDs including `null` and `0001`, private cache permissions and workspace cleanup |
 | Federated regression | Real server/two-client P-STACK preparation, two FedAvg rounds and local predictions passed; final models/reference metadata matched |
+| Cache upgrades | Unversioned/older/future preparation contracts rejected before fit/predict; partial preparation cannot certify legacy artifacts; current contract accepted |
 | Configuration | Node/server roots stable across working directories, environment overrides resolved, report profile instantiated |
-| Packaging | Wheel includes the lazy `deep_ancestry` compatibility namespace; import/help work without training dependencies in a separate environment |
+| Packaging | Built wheel installed in a temporary environment outside the checkout; module provenance, legacy Hydra target, help and report profile passed. A controlled wheel omitting the compatibility namespace failed the check |
 
 Run the global case from the checkout with a compatible PLINK executable:
 
