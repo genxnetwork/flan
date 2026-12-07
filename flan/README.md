@@ -35,4 +35,6 @@ Build `GlobalArgs` from the [packaged configuration](configs/README.md) or the c
 
 The CLI manages prediction cleanup automatically. Direct library callers are responsible for `close()`. Cache locking is designed for a local filesystem on one host; it is not distributed coordination.
 
+Partial server/client preparation validates the saved processing-configuration fingerprint before reusing prerequisites. Changing processing settings requires full preparation; training/prediction settings and transport retries can change independently.
+
 For the actual operating environment and supported checks, see [runtime validation](../docs/validation.md). For server/client operation and transport boundaries, see the [federated guide](../docs/federated.md).

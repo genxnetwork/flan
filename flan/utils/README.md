@@ -43,6 +43,8 @@ Caches created before completion markers must successfully complete preparation 
 
 `.prepared.json` also records `pipeline_version=2`, binding the artifacts to allele-qualified variant IDs and the retained training PCA basis. Missing/different versions are rejected by both fitting and prediction, regardless of matching fold/PC settings. Rerun full preparation and fitting to upgrade. Partial server/client preparation requires a completed compatible cache; it cannot certify legacy or interrupted artifacts by skipping earlier stages. [Existing deployment paths](../configs/README.md#existing-deployments) can be preserved explicitly.
 
+Server/client preparations also record a canonical fingerprint of their processing configuration. A partial rerun requires the same source, QC/pruning, split/PCA and participant settings, even if fold/PC counts match. Changed processing settings or a missing fingerprint require full preparation. Transport addresses/retry timeouts, prediction destinations and training hyperparameters do not enter this preparation fingerprint.
+
 Locks coordinate processes on one host/local filesystem. They are not a protocol for a cache shared across federation hosts.
 
 ## Atomic files and source integrity

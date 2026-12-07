@@ -69,3 +69,5 @@ poetry run python scripts/check_wheel.py dist/flan-0.1.0-py3-none-any.whl
 ```
 
 The checker creates a temporary virtual environment, installs the wheel without downloads, and runs outside the checkout. It borrows the caller's installed dependency directory without processing its editable-package path files. Assertions verify that FLAN, `deep_ancestry` and the resolved legacy Hydra class come from the new installation, then check CLI help and the report profile. This detects an omitted compatibility package even when source imports work. The temporary environment is removed afterward; dependency resolution itself is outside this check.
+
+The input is a trusted local build: importing it intentionally executes its Python code. The checker runs internally constructed argument lists with explicit `shell=False`, bounded timeouts and checked exit codes. Its single generic dynamic-subprocess audit annotation is scoped to that reviewed launcher; regression tests verify literal metacharacters and failure propagation. The installed profile check asserts `predict.report_dir == 'output'`.

@@ -69,7 +69,7 @@ poetry run flan client prepare "${COMMON[@]}" name=node2 \
 
 Client stages copy/normalize inputs, run local variant QC and LD pruning, intersect variants through the server, split local samples, aggregate training allele frequencies and construct/project a common PCA basis. `pstack` is the default; `federation.pca_method=pcov` selects covariance aggregation. P-COV uses dense variant-by-variant matrices and requires more memory for large variant sets.
 
-Each client has one fold. All stages must finish before training. `start_stage` can begin at a later stage only from a completed compatible preparation; it does not produce skipped artifacts. An older or interrupted preparation requires a full rerun. Completion markers are invalidated before any modification and published only after success. See the [upgrade instructions](../flan/configs/README.md#existing-deployments).
+Each client has one fold. All stages must finish before training. `start_stage` can begin at a later stage only from a completed compatible preparation with the same processing configuration; it does not produce skipped artifacts. Changed source/QC/pruning/PCA or participant settings, older markers and interrupted preparation require a full rerun. Completion markers are invalidated before any modification and published only after success. See the [upgrade instructions](../flan/configs/README.md#existing-deployments).
 
 ## 2. Fit the shared model
 
