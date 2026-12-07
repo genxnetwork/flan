@@ -43,6 +43,8 @@ COMMON=('federation.classes=[GBR,YRI]' federation.n_components=2 \
 
 The default vocabulary contains the supported 1000 Genomes population codes. Use separate caches for the server and every client. Set `federation.min_clients` to the intended number of participants: a stage freezes its initial cohort, and a late or replacement client cannot silently enter it.
 
+Full preparation works with the default `federation.cohort_id=null`. If you intend to resume at a later `start_stage`, also set an explicit shared `federation.cohort_id=study-v1` in `COMMON` during full preparation. Keep it on partial reruns; assign a new ID and prepare fully on all nodes whenever the participating data nodes change, including replacements with the same participant count. Without an explicit ID, partial preparation is rejected. This is an operator-declared identity, separate from transport authentication; see the [configuration contract](../flan/configs/README.md#federated-groups).
+
 ## 1. Prepare the reference
 
 Start the server, then both clients in separate terminals. Replace the paths with your own:
@@ -69,7 +71,7 @@ poetry run flan client prepare "${COMMON[@]}" name=node2 \
 
 Client stages copy/normalize inputs, run local variant QC and LD pruning, intersect variants through the server, split local samples, aggregate training allele frequencies and construct/project a common PCA basis. `pstack` is the default; `federation.pca_method=pcov` selects covariance aggregation. P-COV uses dense variant-by-variant matrices and requires more memory for large variant sets.
 
-Each client has one fold. All stages must finish before training. `start_stage` can begin at a later stage only when its cached prerequisites already exist; it does not produce skipped artifacts. Preparation completion markers are invalidated before any modification and published only after success.
+Each client has one fold. All stages must finish before training. `start_stage` can begin at a later stage only from a completed compatible preparation with the same processing configuration; it does not produce skipped artifacts. Changed source/QC/pruning/PCA or participant settings, older markers and interrupted preparation require a full rerun. Completion markers are invalidated before any modification and published only after success. See the [upgrade instructions](../flan/configs/README.md#existing-deployments).
 
 ## 2. Fit the shared model
 

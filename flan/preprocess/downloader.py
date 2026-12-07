@@ -66,7 +66,8 @@ class TGDownloader:
                 if line.startswith('#CHROM\t'):
                     header = line.rstrip('\n').split('\t')
                     required = ['#CHROM', 'POS', 'ID', 'REF', 'ALT', 'QUAL', 'FILTER', 'INFO', 'FORMAT']
-                    if header[:9] != required or len(header) < 10 or len(set(header[9:])) != len(header[9:]):
+                    if (header[:9] != required or len(header) < 10 or
+                            len(set(header[9:])) != len(header[9:]) or any(not iid.strip() for iid in header[9:])):
                         raise ValueError('Reference VCF requires a valid header and unique genotype sample columns')
                 elif not line.startswith('#'):
                     if header is None or len(line.rstrip('\n').split('\t')) != len(header):
@@ -88,7 +89,7 @@ class TGDownloader:
             for row in rows:
                 if not row:
                     continue
-                if len(row) != len(header) or any(not row[header.index(column)] for column in required):
+                if len(row) != len(header) or any(not row[header.index(column)].strip() for column in required):
                     raise ValueError('Incomplete reference panel row')
                 sample_id = row[header.index(required[0])]
                 if sample_id in seen:
@@ -141,7 +142,8 @@ class TGDownloader:
 
     def _create_keep_samples_file(self, cache: FileCache):
         sf_path = cache.keep_samples_path()
-        phenotypes = pandas.read_table(cache.root / 'source.panel.tsv', dtype=str).rename(
+        phenotypes = pandas.read_table(cache.root / 'source.panel.tsv', dtype=str,
+                                        keep_default_na=False, na_values=['']).rename(
             columns={'sample': 'IID', 'pop': 'ancestry', 'in phase 3': 'in_phase3'}
         )
         if not {'IID', 'ancestry'}.issubset(phenotypes.columns):

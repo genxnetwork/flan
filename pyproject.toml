@@ -4,7 +4,7 @@ version = "0.1.0"
 description = ""
 authors = ["Aleksandr Medvedev <alex@genx.global>"]
 readme = "README.md"
-packages = [{include = "flan"}]
+packages = [{include = "flan"}, {include = "deep_ancestry"}]
 
 [tool.poetry.dependencies]
 python = "^3.9"

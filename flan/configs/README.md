@@ -84,6 +84,7 @@ Server/client modes compose `federation/default.yaml`. Shared fields must match 
 | `federation.n_components` | `10` | Shared reference feature count |
 | `federation.classes` | Sorted supported population codes | One common class order; a client may contain only a subset |
 | `federation.min_clients` | `2` | Set to the intended participant count; late joining/substitution is rejected after a stage starts |
+| `federation.cohort_id` | `null` | Operator-assigned identity of the participating data nodes; required for partial preparation |
 | `federation.rounds` | `10` | FedAvg communication rounds |
 | `federation.local_epochs` | `1` | Local training epochs per round |
 | `federation.timeout` | `120` seconds | Bounded participant/RPC waits; increase for longer local computations |
@@ -91,4 +92,23 @@ Server/client modes compose `federation/default.yaml`. Shared fields must match 
 
 The four ports must be distinct. QC/PCA group values refer to these shared fields through interpolation. Each client has one data fold and a separate cache; the server keeps aggregate reference/model artifacts in its own cache. Prediction uses the saved model's shared class vocabulary.
 
+To reuse preparation prerequisites with `start_stage`, set the same nonempty `federation.cohort_id`, such as `study-v1`, on the server and every client **during full preparation**, and retain it on partial reruns. Change it and rerun full preparation on all participants whenever a data node joins, leaves or is replaced, even if the participant count stays the same. With the default `null`, partial preparation fails before modifying readiness. The ID is a deployment declaration; the program does not discover participant identities across separate preparation processes. It does not provide peer authentication. Source-file hashes and QC/PCA settings are checked separately, including the server's configured QC strategy and strategy arguments.
+
 Client preparation takes an existing local PLINK prefix, not the global VCF/panel source. Standard headered PSAM input can carry `ancestry`, `Population` or `pop` labels; the legacy six-column form remains supported. See the [complete federated workflow](../../docs/federated.md) for commands, compatible input requirements and tunnel setup.
+
+The node1/node2/server cache profiles default to separate directories under `~/.cache/flan`, apart from the legacy global cache. Set `FLAN_CACHE_DIR` to an absolute base directory to relocate them. Example client sources use `~/data/flan/node1_50` and `node2_50`; set absolute `FLAN_DATA_DIR` to relocate those inputs. These defaults are stable across working directories. Explicit relative `cache.path`/`source.link` overrides remain relative to the caller's directory.
+
+The optional `+output=report` profile sets `predict.report_dir=output` using the existing prediction dataclass. For example, `poetry run flan global prepare --check-config +output=report` validates the profile without running preparation.
+
+### Existing deployments
+
+To keep the former `/data/flan` locations, set these in each participating terminal before using the node/server profiles:
+
+```bash
+export FLAN_CACHE_DIR=/data/flan/.cache/deep_ancestry
+export FLAN_DATA_DIR=/data/flan
+```
+
+This retains node1/node2/server cache paths and the example input prefixes in place. For a previously relative layout, use its absolute base directories instead. Explicit `cache.path` and `source.link` overrides are also supported. No files are moved automatically.
+
+Prepared-cache contract version 2 changes variant naming and training-PCA filtering. Older preparations must complete full `prepare` and `fit` again before use, even when their cache location is preserved. For federation, rerun preparation/fitting with all participants; do not use `start_stage` to skip this upgrade. Repeat the original source, fold/PC and QC overrides when rerunning. Raw inputs and cached source files can stay in place. See [cache compatibility](../utils/README.md#locks-and-generations).
