@@ -28,7 +28,7 @@ This illustrates the schema, not a sufficiently large training dataset. Supporte
 
 The global workflow holds an exclusive cache lock for the complete preparation and publishes readiness only when all stages finish. A failed preparation must be rerun before fitting. See [cache lifecycle](../utils/README.md).
 
-QC assigns missing variant IDs using `@:#:$r:$a` (chromosome, position, REF and ALT), preserving existing IDs. Distinct alleles at the same position therefore receive different IDs. This follows the [PLINK variant-ID template](https://www.cog-genomics.org/plink/2.0/data#set_all_var_ids); identical records are not deduplicated by renaming.
+QC assigns missing variant IDs using `@:#:$r:$a` (chromosome, position, REF and ALT), preserving existing IDs. Distinct alleles at the same position therefore receive different IDs. After assignment, duplicate IDs are checked with PLINK's `--rm-dup error`: matching records collapse to one, while conflicting genotype/variant records stop preparation. Arbitrary per-file suffixes would prevent reliable reference/prediction matching. See the [variant-ID template](https://www.cog-genomics.org/plink/2.0/data#set_all_var_ids) and [deduplication rules](https://www.cog-genomics.org/plink/2.0/filter#rm_dup).
 
 ## Source integrity
 

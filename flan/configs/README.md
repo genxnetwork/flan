@@ -92,3 +92,7 @@ Server/client modes compose `federation/default.yaml`. Shared fields must match 
 The four ports must be distinct. QC/PCA group values refer to these shared fields through interpolation. Each client has one data fold and a separate cache; the server keeps aggregate reference/model artifacts in its own cache. Prediction uses the saved model's shared class vocabulary.
 
 Client preparation takes an existing local PLINK prefix, not the global VCF/panel source. Standard headered PSAM input can carry `ancestry`, `Population` or `pop` labels; the legacy six-column form remains supported. See the [complete federated workflow](../../docs/federated.md) for commands, compatible input requirements and tunnel setup.
+
+The node1/node2/server cache profiles default to separate directories under `~/.cache/flan`, apart from the legacy global cache. Set `FLAN_CACHE_DIR` to an absolute base directory to relocate them. Example client sources use `~/data/flan/node1_50` and `node2_50`; set absolute `FLAN_DATA_DIR` to relocate those inputs. These defaults are stable across working directories. Explicit relative `cache.path`/`source.link` overrides remain relative to the caller's directory.
+
+The optional `+output=report` profile sets `predict.report_dir=output` using the existing prediction dataclass. For example, `poetry run flan global prepare --check-config +output=report` validates the profile without running preparation.

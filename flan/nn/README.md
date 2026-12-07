@@ -10,6 +10,8 @@ The global MLP has hidden widths 800 and 200 with SELU activations and one outpu
 
 Sample IIDs must be present and unique. PCA scores must match the phenotype IID set exactly and are reordered to phenotype order; missing/extra samples and non-finite scores fail explicitly. Missing phenotype labels fail before class encoding. `load_phenotype(..., keep_iids=[...])` permits an explicit subset/order, but every requested IID must exist.
 
+IIDs are literal strings, including `NA`, `null` and leading-zero values. Requested IIDs are checked for duplicates after string conversion. Label vocabularies retain the raw label type, so library callers using numeric classes get consistent encoding too; the ancestry CLI still requires its supported population labels.
+
 ### Sequence diagram for IID-aligned phenotype and PCA loading
 
 Adapted from the [Sourcery sequence diagram on PR #4](https://github.com/genxnetwork/flan/pull/4#issuecomment-4707290630), updated to the validated loading contract. The global vocabulary comes from training labels; federated callers supply the shared vocabulary.
@@ -19,7 +21,7 @@ sequenceDiagram
     participant Caller
     participant Loader as LocalDataLoader
     participant Cache as FileCache
-    participant Labels as load_phenotype
+    participant Labels as Phenotype loading and validation
     participant PCs as load_plink_pcs
 
     Caller->>Loader: load(cache, fold, classes)
