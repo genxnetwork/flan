@@ -109,6 +109,14 @@ The CLI uses a private umask for new files. Cached genomic files and directories
 
 The [documentation index](docs/README.md) links these guides by audience.
 
+## License
+
+FLAN is licensed under the [GNU General Public License v3.0 (GPLv3)](LICENSE).
+
+Third-party software retains its own license terms. The bundled [PLINK 2 executable is licensed under GPLv3](https://github.com/chrchang/plink-ng/blob/master/2.0/COPYING).
+
+The related research article is separately published under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as stated on its [publication page](https://www.frontiersin.org/journals/big-data/articles/10.3389/fdata.2024.1266031/full).
+
 ## Citation
 
 If you use `flan` in your research, please cite the related paper:
