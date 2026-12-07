@@ -64,17 +64,29 @@ class NodeAncestry(GlobalAncestry):
             raise ValueError(f'invalid start stage: {start}')
         self.stages = self.stages[names.index(start):]
 
+    def _preparation_configuration(self):
+        source = self.args.source.link
+        return {
+            'source': str(Path(source).expanduser().resolve()) if source else None,
+            'variant_qc': self.args.qc.variant, 'prune': self.args.prune,
+            'federated_qc': self.args.fed_qc.variant,
+            'pca': {'method': self.args.fed_pca.method, 'components': self.args.fed_pca.n_components},
+            'split': {'folds': self.cache.num_folds, 'seed': 34},
+            'participants': self.args.federation.min_clients,
+        }
+
     def prepare(self):
         if self._prediction_owner is not None:
             raise RuntimeError('Close the active prediction before preparing this workflow')
         with self.cache.operation(exclusive=True):
+            configuration = self._preparation_configuration()
             if self.args.start_stage not in (None, '', 'source'):
-                self.cache.require_prepared(self.args.pca.n_components)
+                self.cache.require_prepared(self.args.pca.n_components, configuration)
             self.cache.invalidate_prepared()
             for name, stage in self.stages:
                 print(f'Running client preparation stage {name}', flush=True)
                 stage.fit_transform(self.cache)
-            self.cache.mark_prepared(self.args.pca.n_components)
+            self.cache.mark_prepared(self.args.pca.n_components, configuration)
 
     def fit(self):
         if self._prediction_owner is not None:

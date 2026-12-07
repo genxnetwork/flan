@@ -19,10 +19,22 @@ for module in (deep_ancestry, flan):
     assert Path(module.__file__).resolve().is_relative_to(root), module.__file__
 assert deep_ancestry.__all__ == flan.__all__
 assert 'torch' not in sys.modules and 'mlflow' not in sys.modules
-from hydra.utils import get_class
+from hydra import compose, initialize_config_dir
+from hydra.utils import get_class, instantiate
 assert get_class('deep_ancestry.GlobalArgs') is flan.GlobalArgs
 assert Path(sys.modules['flan.glbl'].__file__).resolve().is_relative_to(root)
+with initialize_config_dir(config_dir=str(Path(flan.__file__).parent / 'configs'), version_base='1.2'):
+    args = instantiate(compose(config_name='config', overrides=['+output=report']))
+    assert args.predict.report_dir == 'output'
 '''
+
+
+def _run_checked(command, *, cwd, timeout=60, capture=False):
+    # Call sites construct argv using this checker's private venv executables.
+    # The wheel is an explicitly trusted local build, intentionally imported below.
+    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+    return subprocess.run(command, shell=False, cwd=cwd, check=True, timeout=timeout,
+                          text=True, capture_output=capture)
 
 
 def main():
@@ -37,21 +49,19 @@ def main():
         environment = root / 'env'
         venv.EnvBuilder(with_pip=True).create(environment)
         python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-        site = Path(subprocess.check_output(
+        site = Path(_run_checked(
             [str(python), '-I', '-c', "import sysconfig; print(sysconfig.get_path('purelib'))"],
-            text=True, timeout=30,
-        ).strip())
+            cwd=root, timeout=30, capture=True,
+        ).stdout.strip())
         # Borrow locked runtime dependencies; their editable .pth files are not processed.
         # The probe verifies application modules come from the new installation.
         (site / 'runtime-dependencies.pth').write_text('\n'.join(dependencies) + '\n')
-        subprocess.run([str(python), '-I', '-m', 'pip', 'install', '--no-cache-dir', '--no-index',
-                        '--no-deps', '--ignore-installed', str(wheel)], cwd=root, check=True, timeout=60)
-        subprocess.run([str(python), '-I', '-c', PROBE], cwd=root, check=True, timeout=60)
+        _run_checked([str(python), '-I', '-m', 'pip', 'install', '--no-cache-dir', '--no-index',
+                      '--no-deps', '--ignore-installed', str(wheel)], cwd=root)
+        _run_checked([str(python), '-I', '-c', PROBE], cwd=root)
         console = environment / ('Scripts/flan.exe' if os.name == 'nt' else 'bin/flan')
-        subprocess.run([str(console), '--help'],
-                       cwd=root, check=True, timeout=30)
-        subprocess.run([str(console), 'global', 'prepare', '--check-config', '+output=report'],
-                       cwd=root, check=True, timeout=60)
+        _run_checked([str(console), '--help'], cwd=root, timeout=30)
+        _run_checked([str(console), 'global', 'prepare', '--check-config', '+output=report'], cwd=root)
     print('PASS: installed wheel namespace, legacy Hydra target, CLI and report profile')
 
 

@@ -1,6 +1,8 @@
 from typing import Tuple
 from pathlib import Path
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict, is_dataclass
+from collections.abc import Mapping, Sequence
+import hashlib
 import os
 import json
 import shutil
@@ -90,6 +92,21 @@ PCA_EXTENSIONS = {
 
 # Variant identity and the retained training PCA basis must match across stages.
 PREPARATION_VERSION = 2
+
+
+def preparation_fingerprint(configuration):
+    def encode(value):
+        if is_dataclass(value):
+            return asdict(value)
+        if isinstance(value, Mapping):
+            return dict(value)
+        if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+            return list(value)
+        if isinstance(value, Path):
+            return str(value)
+        raise TypeError(f'Unsupported preparation configuration type: {type(value).__name__}')
+    payload = json.dumps(configuration, default=encode, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 @dataclass
 class CacheArgs:
@@ -220,14 +237,16 @@ class FileCache:
     def invalidate_fitted(self):
         (self.root / '.fitted.json').unlink(missing_ok=True)
 
-    def mark_prepared(self, n_components: int):
+    def mark_prepared(self, n_components: int, configuration=None):
         marker = self.root / '.prepared.json'
+        metadata = {'num_folds': self.num_folds, 'n_components': n_components,
+                    'pipeline_version': PREPARATION_VERSION, 'generation': uuid.uuid4().hex}
+        if configuration is not None:
+            metadata['configuration_fingerprint'] = preparation_fingerprint(configuration)
         with atomic_path(marker) as temporary:
-            temporary.write_text(json.dumps({'num_folds': self.num_folds, 'n_components': n_components,
-                                             'pipeline_version': PREPARATION_VERSION,
-                                             'generation': uuid.uuid4().hex}))
+            temporary.write_text(json.dumps(metadata))
 
-    def require_prepared(self, n_components: int):
+    def require_prepared(self, n_components: int, configuration=None):
         try:
             marker = json.loads((self.root / '.prepared.json').read_text())
         except (OSError, ValueError) as error:
@@ -236,6 +255,8 @@ class FileCache:
             raise ValueError('Prepared cache pipeline version is incompatible; run prepare and fit again in this workflow mode')
         if marker.get('num_folds') != self.num_folds or marker.get('n_components') != n_components or not marker.get('generation'):
             raise ValueError('Prepared cache configuration differs; reuse its fold/PC settings or run prepare again')
+        if configuration is not None and marker.get('configuration_fingerprint') != preparation_fingerprint(configuration):
+            raise ValueError('Partial preparation configuration differs; use matching preparation settings or run full prepare')
         return marker
 
     def mark_fitted(self, n_components: int):

@@ -115,6 +115,9 @@ def main():
             variants = list(csv.DictReader((line for line in source if not line.startswith('##')), delimiter='\t'))
         ids = [row['ID'] for row in variants]
         assert '.' not in ids and len(set(ids)) == len(ids)
+        if options.duplicate_variants:
+            assert len(ids) == results['variants'], 'matching duplicates must collapse, not receive new IDs'
+            results['duplicate_records_collapsed'] = True
         if options.missing_variant_ids:
             assert {'1:1000:A:G', '1:1000:A:C', '1:1200:A:G'}.issubset(ids)
         assert 'rs3' in ids, 'existing variant IDs must remain unchanged'

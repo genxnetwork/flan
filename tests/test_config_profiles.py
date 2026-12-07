@@ -18,6 +18,30 @@ def configured(name, overrides=()):
 
 
 class ConfigProfileTests(unittest.TestCase):
+    def test_partial_preparation_tracks_processing_settings_not_transport(self):
+        from flan.node import NodeAncestry
+        from flan.server import AncestryServer
+        from flan.utils.cache import CacheArgs, FileCache
+        with tempfile.TemporaryDirectory() as root:
+            node = NodeAncestry.__new__(NodeAncestry)
+            node.args = configured('node')
+            node.cache = FileCache(CacheArgs(Path(root) / 'node', 1))
+            node.cache.mark_prepared(10, node._preparation_configuration())
+            node.args.node.connect_timeout += 1
+            node.cache.require_prepared(10, node._preparation_configuration())
+            node.args.qc.variant['--maf'] = '0.25'
+            with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                node.cache.require_prepared(10, node._preparation_configuration())
+            server = AncestryServer.__new__(AncestryServer)
+            server.args = configured('server')
+            server.cache = FileCache(CacheArgs(Path(root) / 'server', 1))
+            server.cache.mark_prepared(10, server._preparation_configuration())
+            server.args.fed_qc.timeout += 1
+            server.cache.require_prepared(10, server._preparation_configuration())
+            server.args.fed_qc.min_clients += 1
+            with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                server.cache.require_prepared(10, server._preparation_configuration())
+
     def test_node_and_server_default_paths_are_independent_of_cwd(self):
         original = Path.cwd()
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ):
