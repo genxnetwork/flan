@@ -92,12 +92,14 @@ class SampleAlignmentTests(unittest.TestCase):
     def test_numeric_label_vocabulary_matches_raw_label_types(self):
         with tempfile.TemporaryDirectory() as root:
             cache = FileCache(CacheArgs(Path(root), 1))
-            for part in ('train', 'val', 'test'):
-                cache.phenotype_path(0, part).write_text('IID\tlabel\na\t20\nb\t10\n')
-                cache.pca_path(0, part, 'sscore').write_text('#IID\tPC1_AVG\na\t1\nb\t2\n')
+            cases = {'train': [('a', 20, 1), ('b', 10, 2)],
+                     'val': [('v', 20, 3)], 'test': [('t1', 10, 4), ('t2', 20, 5)]}
+            for part, rows in cases.items():
+                cache.phenotype_path(0, part).write_text('IID\tlabel\n' + ''.join(f'{iid}\t{label}\n' for iid, label, _ in rows))
+                cache.pca_path(0, part, 'sscore').write_text('#IID\tPC1_AVG\n' + ''.join(f'{iid}\t{value}\n' for iid, _, value in rows))
             _, y = LocalDataLoader().load(cache, 0)
-            for part in ('train', 'val', 'test'):
-                numpy.testing.assert_array_equal(getattr(y, part), [1, 0])
+            for part, expected in {'train': [1, 0], 'val': [1], 'test': [0, 1]}.items():
+                numpy.testing.assert_array_equal(getattr(y, part), expected)
 
 
 if __name__ == '__main__':

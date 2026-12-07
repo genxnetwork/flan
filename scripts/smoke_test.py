@@ -110,7 +110,7 @@ def main():
     execute("cli-help", [flan, "--help"])
     execute("check-config", [flan, "global", "prepare", "--check-config", *common])
     execute("prepare", [flan, "global", "prepare", *common])
-    if options.missing_variant_ids or options.duplicate_variants:
+    if options.missing_variant_ids or options.duplicate_variants or options.monomorphic_variants:
         with (root / 'cache/genotypes/genotype.pvar').open() as source:
             variants = list(csv.DictReader((line for line in source if not line.startswith('##')), delimiter='\t'))
         ids = [row['ID'] for row in variants]
@@ -124,6 +124,7 @@ def main():
         results['variant_ids_unique'] = True
         results['allele_qualified_variant_ids'] = options.missing_variant_ids
     if options.monomorphic_variants:
+        assert {'rs510', 'rs511'}.issubset(ids), 'fixed variants must reach PCA after initial QC'
         training_ids = (root / 'cache/genotypes/fold_0/train_genotype.snplist').read_text().splitlines()
         assert 'rs510' not in training_ids and 'rs511' not in training_ids
         results['monomorphic_training_variants_excluded'] = True

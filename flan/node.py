@@ -68,6 +68,7 @@ class NodeAncestry(GlobalAncestry):
         source = self.args.source.link
         return {
             'source': str(Path(source).expanduser().resolve()) if source else None,
+            'source_files': PgenCopy(self.args.source).input_fingerprints(),
             'variant_qc': self.args.qc.variant, 'prune': self.args.prune,
             'federated_qc': self.args.fed_qc.variant,
             'pca': {'method': self.args.fed_pca.method, 'components': self.args.fed_pca.n_components},
@@ -79,6 +80,8 @@ class NodeAncestry(GlobalAncestry):
         if self._prediction_owner is not None:
             raise RuntimeError('Close the active prediction before preparing this workflow')
         with self.cache.operation(exclusive=True):
+            if self.args.start_stage not in (None, '', 'source'):
+                self.cache.require_prepared(self.args.pca.n_components)
             configuration = self._preparation_configuration()
             if self.args.start_stage not in (None, '', 'source'):
                 self.cache.require_prepared(self.args.pca.n_components, configuration)

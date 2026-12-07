@@ -25,11 +25,23 @@ class ConfigProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             node = NodeAncestry.__new__(NodeAncestry)
             node.args = configured('node')
+            prefix = Path(root) / 'input'
+            for extension in ('.pgen', '.psam', '.pvar'):
+                Path(str(prefix) + extension).write_text('stable input')
+            node.args.source.link = str(prefix)
             node.cache = FileCache(CacheArgs(Path(root) / 'node', 1))
             node.cache.mark_prepared(10, node._preparation_configuration())
             node.args.node.connect_timeout += 1
             node.cache.require_prepared(10, node._preparation_configuration())
             node.args.qc.variant['--maf'] = '0.25'
+            with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                node.cache.require_prepared(10, node._preparation_configuration())
+            node.args.qc.variant['--maf'] = '0.15'
+            node.args.federation.min_clients += 1
+            with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                node.cache.require_prepared(10, node._preparation_configuration())
+            node.args.federation.min_clients -= 1
+            Path(str(prefix) + '.pgen').write_text('changed input at the same path')
             with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
                 node.cache.require_prepared(10, node._preparation_configuration())
             server = AncestryServer.__new__(AncestryServer)
@@ -39,6 +51,10 @@ class ConfigProfileTests(unittest.TestCase):
             server.args.fed_qc.timeout += 1
             server.cache.require_prepared(10, server._preparation_configuration())
             server.args.fed_qc.min_clients += 1
+            with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
+                server.cache.require_prepared(10, server._preparation_configuration())
+            server.args.fed_qc.min_clients -= 1
+            server.args.fed_pca.min_clients += 1
             with self.assertRaisesRegex(ValueError, 'Partial preparation configuration differs'):
                 server.cache.require_prepared(10, server._preparation_configuration())
 
