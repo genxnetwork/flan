@@ -68,6 +68,8 @@ class NodeAncestry(GlobalAncestry):
         if self._prediction_owner is not None:
             raise RuntimeError('Close the active prediction before preparing this workflow')
         with self.cache.operation(exclusive=True):
+            if self.args.start_stage not in (None, '', 'source'):
+                self.cache.require_prepared(self.args.pca.n_components)
             self.cache.invalidate_prepared()
             for name, stage in self.stages:
                 print(f'Running client preparation stage {name}', flush=True)

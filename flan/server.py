@@ -35,6 +35,8 @@ class AncestryServer:
 
     def prepare(self):
         with self.cache.operation(exclusive=True):
+            if self.args.start_stage not in (None, '', 'variant_qc'):
+                self.cache.require_prepared(self.args.federation.n_components)
             self.cache.invalidate_prepared()
             for name, stage in self.stages:
                 print(f'Running server preparation stage {name}', flush=True)

@@ -88,6 +88,9 @@ PCA_EXTENSIONS = {
     'sscore': '.sscore'
 }
 
+# Variant identity and the retained training PCA basis must match across stages.
+PREPARATION_VERSION = 2
+
 @dataclass
 class CacheArgs:
     path: Path = field(default_factory=lambda: Path.home() / '.cache' / 'deep_ancestry')
@@ -221,6 +224,7 @@ class FileCache:
         marker = self.root / '.prepared.json'
         with atomic_path(marker) as temporary:
             temporary.write_text(json.dumps({'num_folds': self.num_folds, 'n_components': n_components,
+                                             'pipeline_version': PREPARATION_VERSION,
                                              'generation': uuid.uuid4().hex}))
 
     def require_prepared(self, n_components: int):
@@ -228,6 +232,8 @@ class FileCache:
             marker = json.loads((self.root / '.prepared.json').read_text())
         except (OSError, ValueError) as error:
             raise ValueError('Reference cache is not prepared; run flan global prepare successfully before fit/predict') from error
+        if marker.get('pipeline_version') != PREPARATION_VERSION:
+            raise ValueError('Prepared cache pipeline version is incompatible; run prepare and fit again in this workflow mode')
         if marker.get('num_folds') != self.num_folds or marker.get('n_components') != n_components or not marker.get('generation'):
             raise ValueError('Prepared cache configuration differs; reuse its fold/PC settings or run prepare again')
         return marker
