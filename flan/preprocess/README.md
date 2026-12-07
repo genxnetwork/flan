@@ -16,6 +16,8 @@ reference_002	YRI
 
 This illustrates the schema, not a sufficiently large training dataset. Supported labels are the 1000 Genomes population codes in `TG_SUPERPOP_DICT`; rows outside that vocabulary are filtered. Sample IDs must match the VCF. Use distinct sample IDs and enough samples from every population for training, validation and test partitions after QC. The global classifier is intended for multiple populations.
 
+Empty or whitespace-only sample IDs are rejected in VCF/panel and client PSAM validation, before preparation readiness can be published. Literal IDs such as `NA` remain valid; identifiers are not silently trimmed or recoded.
+
 ## Stages
 
 1. `TGDownloader` obtains the VCF and raw panel. Downloads/copies publish atomically; remote transfers have a finite timeout. Gzip/VCF and panel structure are validated before publication.

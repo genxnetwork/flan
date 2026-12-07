@@ -37,7 +37,7 @@ A final `PASS` requires every assertion to succeed. These synthetic results test
 
 Add `--missing-variant-ids` to exercise missing IDs, including distinct alleles at the same position. This variant of the trial also checks unique allele-qualified IDs and preservation of an existing named variant before fitting and prediction.
 
-Add `--monomorphic-variants` to retain two fixed reference variants through initial QC (`--maf 0`) and verify that training PCA excludes them. Both options can be combined; inference still uses training frequencies and includes the single-sample case.
+Add `--monomorphic-variants` to retain two fixed reference variants through initial QC (`--maf 0`). The trial asserts they are present after QC and absent from the training PCA variant list, proving exclusion occurs during PCA fitting. Both options can be combined; inference still uses training frequencies and includes the single-sample case.
 
 `--duplicate-variants` adds an identical record to each input and checks deduplication. It also runs one additional preparation that must reject a conflicting duplicate and leave its cache unprepared: ten successful CLI commands and one expected failure. Combine all three options for the full edge-case trial. The standard fixture also exercises literal `NA`/`null` sample IDs alongside the leading-zero ID.
 
